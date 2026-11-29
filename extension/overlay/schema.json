@@ -3,6 +3,44 @@
     "namespace": "quailOverlay",
     "functions": [
       {
+        "name": "appendLog",
+        "type": "function",
+        "async": true,
+        "parameters": [{ "name": "text", "type": "string" }]
+      },
+      {
+        "name": "readLog",
+        "type": "function",
+        "async": true,
+        "parameters": [{ "name": "maxBytes", "type": "integer" }],
+        "returns": { "type": "string" }
+      },
+      {
+        "name": "clearLog",
+        "type": "function",
+        "async": true,
+        "parameters": []
+      },
+      {
+        "name": "revealLog",
+        "type": "function",
+        "async": true,
+        "parameters": []
+      },
+      {
+        "name": "getLogInfo",
+        "type": "function",
+        "async": true,
+        "parameters": [],
+        "returns": {
+          "type": "object",
+          "properties": {
+            "path": { "type": "string" },
+            "size": { "type": "integer" }
+          }
+        }
+      },
+      {
         "name": "toggle",
         "type": "function",
         "async": true,

@@ -1,3 +1,4 @@
+import { debugLog, errorInfo, startTimer } from "./debug-log.mjs";
 import { redactContent } from "./privacy.mjs";
 
 function eventData(block) {
@@ -21,6 +22,16 @@ export async function streamChat({ base_url, api_key, chat_model, indexer_token 
     })) })
   }));
 
+  const elapsed = startTimer();
+  let host = "";
+  try {
+    host = new URL(base_url).host;
+  } catch { /* The request below reports a bad URL. */ }
+  debugLog("provider", "request", {
+    host, model: chat_model, messages: outgoing.length,
+    chars: outgoing.reduce((total, message) => total + String(message.content ?? "").length, 0),
+    tools: tools?.map(tool => tool.function.name)
+  }, { messages: outgoing });
   let response;
   try {
     response = await fetch(`${base_url.replace(/\/+$/, "")}/chat/completions`, {
@@ -31,23 +42,29 @@ export async function streamChat({ base_url, api_key, chat_model, indexer_token 
       body: JSON.stringify({ model: chat_model, messages: outgoing, stream: true, tools }),
       signal
     });
-  } catch {
+  } catch (cause) {
+    debugLog("provider", "error", { stage: "connect", ms: elapsed(), ...errorInfo(cause) });
     throw new Error("Could not reach the chat endpoint. Check the provider URL and connection.");
   }
   if (!response.ok) {
     const error = new Error(`The chat provider returned HTTP ${response.status}.`);
     error.status = response.status;
+    debugLog("provider", "error", { stage: "http", ms: elapsed(), ...errorInfo(error) });
     throw error;
   }
   if (!response.body || !response.headers.get("Content-Type")?.toLowerCase().includes("text/event-stream")) {
+    debugLog("provider", "error", { stage: "not-a-stream", ms: elapsed(), contentType: response.headers.get("Content-Type") });
     throw new Error("The chat provider did not return an event stream.");
   }
+  debugLog("provider", "response", { ms: elapsed() });
   onResponse?.();
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let answer = "";
+  let toolCallDeltas = 0;
+  const finished = () => debugLog("provider", "done", { chars: answer.length, toolCallDeltas, ms: elapsed() }, { answer });
 
   function consume(block) {
     const data = eventData(block);
@@ -63,6 +80,7 @@ export async function streamChat({ base_url, api_key, chat_model, indexer_token 
     }
     const choice = event.choices?.[0];
     for (const delta of choice?.delta?.tool_calls ?? []) {
+      toolCallDeltas++;
       onToolCall?.(delta);
     }
     const text = choice?.delta?.content;
@@ -82,16 +100,21 @@ export async function streamChat({ base_url, api_key, chat_model, indexer_token 
         const block = buffer.slice(0, separator.index);
         buffer = buffer.slice(separator.index + separator[0].length);
         if (consume(block)) {
+          finished();
           return answer;
         }
       }
       if (done) {
         if (consume(buffer)) {
+          finished();
           return answer;
         }
         throw new Error("The chat stream ended before the reply completed.");
       }
     }
+  } catch (error) {
+    debugLog("provider", "error", { stage: "stream", chars: answer.length, ms: elapsed(), ...errorInfo(error) });
+    throw error;
   } finally {
     reader.cancel().catch(() => {});
     reader.releaseLock();

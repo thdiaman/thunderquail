@@ -2,6 +2,7 @@ import { companionSearchUrl, DEFAULT_INDEXER_URL, isCompanionToken, loadSearchSc
 import { streamChat } from "./chat-client.mjs";
 import { chatProvider } from "./provider.mjs";
 import { excludeEmails, loadExcludedEmails, redactCredentials, removeExcludedEmail } from "./privacy.mjs";
+import { debugLog, initDebugLog } from "./debug-log.mjs";
 import { SAMPLE_LENGTH, sentStyleSamples } from "./sent-style.mjs";
 import { DEFAULT_WRITING_PROMPT } from "./writing-prompt.mjs";
 
@@ -58,7 +59,10 @@ function selectTab(tab, focus = false) {
     document.getElementById(item.getAttribute("aria-controls")).hidden = !active;
   }
   if (focus) tab.focus();
-  if (!privacySettings.hidden) refreshExclusions();
+  if (!privacySettings.hidden) {
+    refreshExclusions();
+    refreshDebugLogInfo();
+  }
 }
 
 for (const [index, tab] of tabs.entries()) {
@@ -282,6 +286,90 @@ coverage.addEventListener("toggle", () => {
 refreshCoverageButton.addEventListener("click", refreshCoverage);
 scopeSelect.addEventListener("focus", () => {
   if (!scopesLoaded) refreshCoverage();
+});
+
+const debugLogLevel = document.querySelector("#debug_log");
+const debugLogStatus = document.querySelector("#debug-log-status");
+const DEBUG_LOG_HINTS = {
+  off: "Nothing is recorded.",
+  metadata: "Records actions, tool names, counts, sizes, timings, folder names and states, and errors. It does not record subjects, senders, email text, prompts or replies.",
+  content: "Also records your prompts, search queries, email subjects, the excerpts sent to your provider, and the provider's replies. Credentials are masked, but email text can appear in the file, so share it with care."
+};
+let debugLogPath = "";
+
+function setDebugLogStatus(text, state = "") {
+  debugLogStatus.textContent = text;
+  debugLogStatus.dataset.state = state;
+}
+
+async function refreshDebugLogInfo() {
+  try {
+    const { path, size } = await browser.quailOverlay.getLogInfo();
+    debugLogPath = path;
+    document.querySelector("#debug-log-path").textContent = path;
+    document.querySelector("#debug-log-size").textContent = size ? `(${(size / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} KB)` : "(no entries yet)";
+  } catch {
+    document.querySelector("#debug-log-path").textContent = "unavailable";
+  }
+}
+
+async function loadDebugLogLevel() {
+  const level = await initDebugLog("settings", { onChange: value => { debugLogLevel.value = value; } });
+  debugLogLevel.value = level;
+  document.querySelector("#debug-log-hint").textContent = DEBUG_LOG_HINTS[level];
+}
+
+debugLogLevel.addEventListener("change", async () => {
+  document.querySelector("#debug-log-hint").textContent = DEBUG_LOG_HINTS[debugLogLevel.value];
+  try {
+    await browser.storage.local.set({ debug_log: debugLogLevel.value });
+    setDebugLogStatus(debugLogLevel.value === "off" ? "Debug log turned off." : "Debug log turned on.", "success");
+    setTimeout(refreshDebugLogInfo, 800);
+  } catch {
+    setDebugLogStatus("Could not save the debug log setting.", "error");
+  }
+});
+
+document.querySelector("#debug-log-copy-path").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(debugLogPath);
+    setDebugLogStatus("Path copied.", "success");
+  } catch {
+    setDebugLogStatus("Could not copy the path.", "error");
+  }
+});
+
+document.querySelector("#debug-log-open").addEventListener("click", async () => {
+  try {
+    await browser.quailOverlay.revealLog();
+  } catch {
+    setDebugLogStatus("Could not open the folder.", "error");
+  }
+});
+
+document.querySelector("#debug-log-copy").addEventListener("click", async () => {
+  try {
+    const text = await browser.quailOverlay.readLog(256 * 1024);
+    if (!text) {
+      setDebugLogStatus("The log is empty.");
+      return;
+    }
+    await navigator.clipboard.writeText(text);
+    setDebugLogStatus(`Copied the last ${(text.length / 1024).toLocaleString(undefined, { maximumFractionDigits: 0 })} KB of the log.`, "success");
+  } catch {
+    setDebugLogStatus("Could not copy the log.", "error");
+  }
+});
+
+document.querySelector("#debug-log-clear").addEventListener("click", async () => {
+  try {
+    await browser.quailOverlay.clearLog();
+    debugLog("log", "cleared", {});
+    setDebugLogStatus("Log cleared.", "success");
+    await refreshDebugLogInfo();
+  } catch {
+    setDebugLogStatus("Could not clear the log.", "error");
+  }
 });
 
 document.querySelector("#clear-chat").addEventListener("click", async () => {
@@ -566,3 +654,5 @@ form.addEventListener("submit", async event => {
 });
 
 loadSettings();
+loadDebugLogLevel();
+refreshDebugLogInfo();

@@ -1,6 +1,76 @@
 const { ExtensionCommon } = ChromeUtils.importESModule("resource://gre/modules/ExtensionCommon.sys.mjs");
 const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
 const { ExtensionSupport } = ChromeUtils.importESModule("resource:///modules/ExtensionSupport.sys.mjs");
+const { FileUtils } = ChromeUtils.importESModule("resource://gre/modules/FileUtils.sys.mjs");
+
+// The optional debug log is one file in the local profile folder: <local profile>/thunderquail/thunderquail-debug.jsonl.
+// When it passes LOG_LIMIT it moves to thunderquail-debug.1.jsonl, replacing the previous copy.
+const LOG_DIRECTORY = "thunderquail";
+const LOG_NAME = "thunderquail-debug.jsonl";
+const LOG_ROTATED = "thunderquail-debug.1.jsonl";
+const LOG_LIMIT = 5 * 1024 * 1024;
+const LOG_WRITE_LIMIT = 1024 * 1024;
+
+function logLocation() {
+  const directory = Services.dirsvc.get("ProfLD", Ci.nsIFile);
+  directory.append(LOG_DIRECTORY);
+  const file = directory.clone();
+  file.append(LOG_NAME);
+  return { directory, file };
+}
+
+function appendToLog(text) {
+  if (typeof text !== "string" || text.length > LOG_WRITE_LIMIT) {
+    throw new Error("The log entry is too large.");
+  }
+  const { directory, file } = logLocation();
+  if (!directory.exists()) directory.create(Ci.nsIFile.DIRECTORY_TYPE, 0o755);
+  if (file.exists() && file.fileSize > LOG_LIMIT) {
+    const rotated = directory.clone();
+    rotated.append(LOG_ROTATED);
+    if (rotated.exists()) rotated.remove(false);
+    // moveTo changes the object it is called on, so move a copy and keep `file` pointing at the log.
+    file.clone().moveTo(null, LOG_ROTATED);
+  }
+  const stream = FileUtils.openFileOutputStream(file, FileUtils.MODE_WRONLY | FileUtils.MODE_CREATE | FileUtils.MODE_APPEND);
+  const converter = Cc["@mozilla.org/intl/converter-output-stream;1"].createInstance(Ci.nsIConverterOutputStream);
+  converter.init(stream, "UTF-8");
+  try {
+    converter.writeString(text);
+  } finally {
+    converter.close();
+  }
+}
+
+function readFromLog(maxBytes) {
+  const { file } = logLocation();
+  if (!file.exists()) return "";
+  const input = Cc["@mozilla.org/network/file-input-stream;1"].createInstance(Ci.nsIFileInputStream);
+  input.init(file, FileUtils.MODE_RDONLY, 0, 0);
+  try {
+    const size = file.fileSize;
+    const start = Math.max(0, size - Math.max(1, maxBytes));
+    if (start) input.QueryInterface(Ci.nsISeekableStream).seek(Ci.nsISeekableStream.NS_SEEK_SET, start);
+    // A tail can begin inside a multi-byte character, so undecodable bytes become replacement characters.
+    const converter = Cc["@mozilla.org/intl/converter-input-stream;1"].createInstance(Ci.nsIConverterInputStream);
+    converter.init(input, "UTF-8", 0, Ci.nsIConverterInputStream.DEFAULT_REPLACEMENT_CHARACTER);
+    const parts = [];
+    const chunk = {};
+    while (converter.readString(0xffffffff, chunk) !== 0) parts.push(chunk.value);
+    const text = parts.join("");
+    // The tail starts in the middle of a line, so drop that partial line.
+    return start ? text.slice(text.indexOf("\n") + 1) : text;
+  } finally {
+    input.close();
+  }
+}
+
+function clearLog() {
+  const { directory, file } = logLocation();
+  const rotated = directory.clone();
+  rotated.append(LOG_ROTATED);
+  for (const item of [file, rotated]) if (item.exists()) item.remove(false);
+}
 
 const MAIL_WINDOW = "chrome://messenger/content/messenger.xhtml";
 const HTML = "http://www.w3.org/1999/xhtml";
@@ -220,6 +290,18 @@ this.quailOverlay = class extends ExtensionCommon.ExtensionAPI {
   getAPI(context) {
     return {
       quailOverlay: {
+        appendLog: async text => appendToLog(text),
+        readLog: async maxBytes => readFromLog(maxBytes),
+        clearLog: async () => clearLog(),
+        revealLog: async () => {
+          const { directory, file } = logLocation();
+          const target = file.exists() ? file : directory;
+          if (target.exists()) target.reveal();
+        },
+        getLogInfo: async () => {
+          const { file } = logLocation();
+          return { path: file.path, size: file.exists() ? file.fileSize : 0 };
+        },
         getThread: async (messageId, includeHeaderIds) => {
           const manager = context.extension.messageManager;
           const header = manager.get(messageId);

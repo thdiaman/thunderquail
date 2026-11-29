@@ -1,4 +1,5 @@
 import { streamChat } from "./chat-client.mjs";
+import { debugLog, errorInfo, initDebugLog, setLogSecrets } from "./debug-log.mjs";
 import { composeSenderName } from "./draft-identity.mjs";
 import { loadChatProvider } from "./provider.mjs";
 import { redactCredentials } from "./privacy.mjs";
@@ -94,7 +95,9 @@ window.addEventListener("pagehide", () => controller.abort(), { once: true });
 
 async function initialize() {
   try {
+    await initDebugLog("compose");
     provider = await loadChatProvider();
+    setLogSecrets([provider.settings.api_key, provider.settings.indexer_token]);
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
     if (tab?.type !== "messageCompose") {
       throw new Error("Open ThunderQuail from the compose window.");
@@ -143,6 +146,8 @@ form.addEventListener("submit", async event => {
     status.textContent = "";
     request.sender_name = await composeSenderName(source);
     controller.signal.throwIfAborted();
+    debugLog("compose", "generate", { action, instructionChars: instructions.length, textChars: text?.length },
+      { instructions, text });
     const types = new Set();
     for (const field of ["instructions", "text", "sender_name"]) {
       if (!request[field]) continue;
@@ -163,11 +168,13 @@ ${emailWritingPrompt(provider.settings)}` },
       throw new Error("The provider returned an empty preview.");
     }
     previewMode = action;
+    debugLog("compose", "preview", { action, chars: result.trim().length }, { preview: result.trim() });
     preview.value = result.trim();
     previewSection.hidden = apply.hidden = false;
     apply.textContent = { draft: "Append to draft", selection: "Replace selection", body: "Replace entire draft body" }[action];
     status.textContent = "Preview generated.";
   } catch (error) {
+    debugLog("compose", "error", errorInfo(error));
     status.textContent = error.message;
   } finally {
     generate.disabled = mode.disabled = instruction.disabled = false;
@@ -192,6 +199,7 @@ apply.addEventListener("click", async () => {
     if (!result?.applied) {
       throw new Error(result?.error || "The compose editor is unavailable.");
     }
+    debugLog("compose", "applied", { mode: previewMode });
     window.close();
   } catch (error) {
     status.textContent = error.message;

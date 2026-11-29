@@ -163,6 +163,27 @@ python -m companion</code></pre>
             <h2>Chat history</h2>
             <button id="clear-chat" type="button">Clear chat history</button>
           </div>
+          <div class="settings-group">
+            <h2>Debug log</h2>
+            <p class="settings-muted">Records what ThunderQuail does so that a problem can be diagnosed. It is off by default. When on, it stays on until you turn it off, including after Thunderbird restarts, and a Debug label appears in the chat header. The log is a file on this computer and is shared only if you send it.</p>
+            <div class="settings-field">
+              <label for="debug_log">Debug log</label>
+              <select id="debug_log" aria-describedby="debug-log-hint">
+                <option value="off">Off</option>
+                <option value="metadata">Metadata only</option>
+                <option value="content">Metadata and content</option>
+              </select>
+              <small id="debug-log-hint"></small>
+            </div>
+            <p class="settings-muted">File: <code id="debug-log-path">…</code> <span id="debug-log-size"></span></p>
+            <div class="settings-actions">
+              <button id="debug-log-copy-path" type="button">Copy path</button>
+              <button id="debug-log-open" type="button">Open folder</button>
+              <button id="debug-log-copy" type="button">Copy log</button>
+              <button id="debug-log-clear" type="button">Clear log</button>
+              <span id="debug-log-status" class="settings-feedback" role="status"></span>
+            </div>
+          </div>
         </section>
 
         <footer class="settings-footer">
