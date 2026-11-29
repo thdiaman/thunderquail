@@ -155,6 +155,146 @@
       check(`no horizontal overflow (inner ${innerWidth}, scroll ${document.documentElement.scrollWidth})`, document.documentElement.scrollWidth <= innerWidth, wide.slice(0, 8).join(" | "));
     },
 
+    async copy() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      ask("hello there");
+      await waitFor(() => document.body.textContent.includes("Hello."), "answer");
+      const userCopy = $(".user-turn .message-actions button");
+      check("your message has a Copy action", userCopy && userCopy.textContent.trim() === "Copy");
+      userCopy.click();
+      await waitFor(() => window.__clipboard.length, "user copy");
+      check("copies your message", window.__clipboard.at(-1) === "hello there", window.__clipboard.at(-1));
+      const assistantCopy = $(".assistant-turn + .message-actions button, .message-actions button");
+      check("reply has Copy", [...document.querySelectorAll(".message-actions button")].some(item => item.textContent.trim().startsWith("Copy")));
+      [...document.querySelectorAll(".message-actions button")].filter(item => item.textContent.trim().startsWith("Copy")).at(-1).click();
+      await waitFor(() => window.__clipboard.at(-1) === "Hello.", "assistant copy");
+      check("copies the reply", true);
+      check("no regenerate, edit or debug action", ![...document.querySelectorAll("button")].some(item => /regenerate|edit|debug info/i.test(item.textContent)));
+
+      button("What's new?").click();
+      await waitFor(() => $(".mail-results"), "card");
+      const copyList = button("Copy list");
+      check("the What's new card has Copy list", !!copyList);
+      copyList.click();
+      await waitFor(() => window.__clipboard.at(-1).startsWith("[1] "), "list copied");
+      const listLines = window.__clipboard.at(-1).split("\n");
+      check("copies every email, numbered", listLines.length === 62 && listLines[61].startsWith("[62] "), listLines.length);
+
+      $("#more-button").click();
+      await waitFor(() => $("#more-menu").matches(":popover-open"), "menu opens");
+      check("menu items", same(texts($("#more-menu").querySelectorAll("button")), ["Copy conversation", "Save as Markdown", "Clear conversation"]));
+      $('[data-more="copy"]').click();
+      await waitFor(() => window.__clipboard.at(-1).startsWith("You:\nhello there"), "conversation copied");
+      check("conversation has both sides", /ThunderQuail:\nHello\./.test(window.__clipboard.at(-1)), window.__clipboard.at(-1).slice(0, 120));
+      $("#more-button").click();
+      await waitFor(() => $("#more-menu").matches(":popover-open"), "menu opens again");
+      $('[data-more="save"]').click();
+      await waitFor(() => window.__saved, "file saved");
+      check("saved file name", /^thunderquail-conversation-\d{4}-\d{2}-\d{2}-\d{4}\.md$/.test(window.__saved.name), window.__saved.name);
+      check("saved file is Markdown", window.__saved.text.startsWith("# ThunderQuail conversation") && window.__saved.text.includes("### You\n\nhello there"), window.__saved.text.slice(0, 120));
+      $("#more-button").click();
+      await waitFor(() => $("#more-menu").matches(":popover-open"), "menu opens a third time");
+      $('[data-more="clear"]').click();
+      await waitFor(() => document.querySelectorAll(".assistant-turn, .user-turn").length === 0, "conversation cleared");
+      check("example prompts return", getComputedStyle($(".chat-empty")).display !== "none");
+    },
+
+    async debugoff() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      ask("hello there");
+      await waitFor(() => document.body.textContent.includes("Hello."), "answer");
+      await sleep(1200);
+      check("chip is empty and hidden", $("#debug-chip").textContent === "" && getComputedStyle($("#debug-chip")).display === "none");
+      check("nothing is written while off", window.__log.length === 0, window.__log.join("").slice(0, 200));
+    },
+
+    async debugmeta() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      check("chip shows the level", $("#debug-chip").textContent === "Debug: metadata", $("#debug-chip").textContent);
+      ask("Find the email about the invoice");
+      await waitFor(() => !$("#confirm-sharing").hidden, "sharing review");
+      $("#allow-sharing").click();
+      await waitFor(() => document.body.textContent.includes("Found it"), "answer");
+      await sleep(1200);
+      const raw = window.__log.join("");
+      const entries = raw.split("\n").filter(Boolean).map(line => JSON.parse(line));
+      const events = entries.map(entry => `${entry.area}.${entry.event}`);
+      for (const wanted of ["log.started", "settings.loaded", "index.state", "chat.question", "provider.request", "provider.done",
+        "chat.tool", "search.done", "privacy.sharing-review", "chat.turn-end"]) {
+        check(`logs ${wanted}`, events.includes(wanted), events.join(" "));
+      }
+      check("no email subjects", !raw.includes("Invoice for the garden project") && !raw.includes("Invoice reminder"));
+      check("no question text", !raw.includes("Find the email about the invoice"));
+      check("no email text", !raw.includes("450 euros") && !raw.includes("still unpaid"));
+      check("no content field at all", entries.every(entry => entry.content === undefined));
+      const search = entries.find(entry => `${entry.area}.${entry.event}` === "search.done");
+      check("search metadata", search.data.shared >= 1 && /index is current/.test(search.data.coverage) && search.data.ms >= 0, JSON.stringify(search.data));
+      const tool = entries.find(entry => entry.event === "tool");
+      check("tool name and argument keys", tool.data.name === "search_mail" && tool.data.argumentKeys.includes("query"), JSON.stringify(tool.data));
+      check("provider timings", entries.find(entry => entry.event === "done").data.ms >= 0);
+      check("every line has a session and page", entries.every(entry => entry.s && entry.page === "chat"));
+    },
+
+    async debugcontent() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      check("chip shows the level", $("#debug-chip").textContent === "Debug: content", $("#debug-chip").textContent);
+      ask("Find the email about the invoice");
+      await waitFor(() => !$("#confirm-sharing").hidden, "sharing review");
+      $("#allow-sharing").click();
+      await waitFor(() => document.body.textContent.includes("Found it"), "answer");
+      await sleep(1200);
+      const entries = window.__log.join("").split("\n").filter(Boolean).map(line => JSON.parse(line));
+      check("question recorded", entries.some(entry => entry.event === "question" && entry.content?.question === "Find the email about the invoice"));
+      const search = entries.find(entry => entry.area === "search" && entry.event === "done");
+      check("search content recorded", search.content.query === "invoice" && search.content.subjects.includes("Invoice reminder: second notice"), JSON.stringify(search.content));
+      const request = entries.filter(entry => entry.event === "request").at(-1);
+      check("provider messages recorded", JSON.stringify(request.content.messages).includes("indexed_mail"), JSON.stringify(request.content).slice(0, 200));
+      check("answer recorded", entries.some(entry => entry.event === "done" && entry.content?.answer?.includes("Found it")));
+    },
+
+    async debuglive() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      check("starts off", $("#debug-chip").textContent === "");
+      await browser.storage.local.set({ debug_log: "metadata" });
+      await waitFor(() => $("#debug-chip").textContent === "Debug: metadata", "chip appears");
+      await browser.storage.local.set({ debug_log: "content" });
+      await waitFor(() => $("#debug-chip").textContent === "Debug: content", "chip changes");
+      await browser.storage.local.set({ debug_log: "off" });
+      await waitFor(() => $("#debug-chip").textContent === "", "chip disappears");
+      await sleep(1000);
+      const events = window.__log.join("").split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(entry => entry.event === "level").map(entry => `${entry.data.from}>${entry.data.to}`);
+      check("level changes are logged", same(events, ["off>metadata", "metadata>content", "content>off"]), events);
+    },
+
+    async settingsdebug() {
+      await waitFor(() => !$("#fields").disabled, "settings loaded");
+      $("#privacy-tab").click();
+      await waitFor(() => !$("#privacy-panel").hidden, "privacy tab");
+      check("off by default", $("#debug_log").value === "off");
+      check("three choices", same([...$("#debug_log").options].map(option => option.text), ["Off", "Metadata only", "Metadata and content"]));
+      await waitFor(() => $("#debug-log-path").textContent.endsWith("thunderquail-debug.jsonl"), "path shown");
+      check("file name", $("#debug-log-path").textContent.endsWith("thunderquail-debug.jsonl"), $("#debug-log-path").textContent);
+      $("#debug_log").value = "content";
+      $("#debug_log").dispatchEvent(new Event("change"));
+      await waitFor(() => $("#debug-log-status").textContent === "Debug log turned on.", "turned on");
+      check("hint for the content level", /prompts|replies/.test($("#debug-log-hint").textContent), $("#debug-log-hint").textContent);
+      check("saved without pressing Save settings", (await browser.storage.local.get({ debug_log: "x" })).debug_log === "content");
+      $("#debug-log-copy-path").click();
+      await waitFor(() => window.__clipboard.at(-1)?.endsWith("thunderquail-debug.jsonl"), "path copied");
+      $("#debug-log-open").click();
+      await waitFor(() => window.__revealed, "folder revealed");
+      await sleep(800);
+      $("#debug-log-copy").click();
+      await waitFor(() => /Copied the last/.test($("#debug-log-status").textContent), "log copied");
+      check("copied log has entries", window.__clipboard.at(-1).includes('"event":"level"'), window.__clipboard.at(-1).slice(0, 100));
+      $("#debug-log-clear").click();
+      await waitFor(() => window.__logCleared === 1, "log cleared");
+      check("clear reports", true);
+      $("#debug_log").value = "off";
+      $("#debug_log").dispatchEvent(new Event("change"));
+      await waitFor(() => $("#debug-log-status").textContent === "Debug log turned off.", "turned off");
+    },
+
     async notsetup() {
       await waitFor(() => indexLabel() === "Index: not set up", `label (now ${indexLabel()})`);
       check("still offers actions", same(actions(), ["What's new?", "Find an email", "Write an email"]), actions());

@@ -9,6 +9,16 @@
   window.__llmCalls = [];
   window.__opened = [];
   window.__selected = null;
+  window.__log = [];
+  window.__logCleared = 0;
+  window.__clipboard = [];
+  window.__saved = null;
+  Object.defineProperty(navigator, "clipboard", { value: { writeText: async text => { window.__clipboard.push(text); } } });
+  // A saved file is an anchor with a download name. Capture it instead of opening a dialog.
+  HTMLAnchorElement.prototype.click = function () {
+    if (!this.download) return;
+    fetch(this.href).then(response => response.text()).then(text => { window.__saved = { name: this.download, text }; });
+  };
 
   const listeners = {};
   const event = name => ({ addListener: fn => (listeners[name] ??= []).push(fn), removeListener() {} });
@@ -45,7 +55,7 @@
   const stored = {
     base_url: "http://mock-llm/v1", chat_model: "mock", api_key: "",
     indexer_url: configured ? `http://127.0.0.1:${port}` : "", indexer_token: configured ? "t".repeat(43) : "",
-    indexer_timeout: "5", indexer_scope: "all", auto_attach_email: true
+    indexer_timeout: "5", indexer_scope: "all", auto_attach_email: true, debug_log: params.get("debug") ?? "off"
   };
   const accounts = data.accounts.map(account => ({ ...account, rootFolder: { id: `root-${account.id}`, accountId: account.id, isRoot: true, path: "/" } }));
 
@@ -64,7 +74,14 @@
       getDisplayedMessages: async () => [], onMessagesDisplayed: event("messagesDisplayed"),
       open: async options => { window.__opened.push(options); }
     },
-    quailOverlay: { toggle: async () => {}, getThread: async id => ({ ids: [id], total: 1, headerIds: [] }) },
+    quailOverlay: {
+      toggle: async () => {}, getThread: async id => ({ ids: [id], total: 1, headerIds: [] }),
+      appendLog: async text => { window.__log.push(text); },
+      readLog: async maxBytes => window.__log.join("").slice(-maxBytes),
+      clearLog: async () => { window.__log.length = 0; window.__logCleared++; },
+      revealLog: async () => { window.__revealed = true; },
+      getLogInfo: async () => ({ path: "C:\\mock\\thunderquail-debug.jsonl", size: window.__log.join("").length })
+    },
     runtime: { openOptionsPage: async () => {} },
     storage: {
       local: {
@@ -73,7 +90,7 @@
           if (typeof keys === "string") return keys in stored ? { [keys]: stored[keys] } : {};
           return { ...keys, ...Object.fromEntries(Object.keys(keys).filter(key => key in stored).map(key => [key, stored[key]])) };
         },
-        set: async values => { Object.assign(stored, values); }, remove: async key => { delete stored[key]; }
+        set: async values => { Object.assign(stored, values); window.__fire("storageChanged", Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { newValue: value }])), "local"); }, remove: async key => { delete stored[key]; }
       },
       onChanged: event("storageChanged")
     },

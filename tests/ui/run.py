@@ -24,6 +24,8 @@ COMPANION_PORT, SERVER_PORT = 49998, 8801
 SCENARIOS = {
     "layout": "cport=49998", "whatsnew": "cport=49998", "narrow": "cport=49998", "search": "cport=49998",
     "email": "cport=49998", "offline": "cport=49997", "notsetup": "cport=none", "measure": "cport=49998",
+    "copy": "cport=49998", "debugoff": "cport=49998", "debugmeta": "cport=49998&debug=metadata",
+    "debugcontent": "cport=49998&debug=content", "debuglive": "cport=49998", "settingsdebug": "cport=49998",
     "composeEmpty": "page=compose&tabtype=messageCompose", "composeSelection": "page=compose&tabtype=messageCompose&sel=1",
 }
 wanted = sys.argv[1:] or list(SCENARIOS)
@@ -97,7 +99,7 @@ try:
     failures = 0
     for name in wanted:
         profile = work / f"edge-{name}"
-        page = "compose" if name.startswith("compose") else "chat"
+        page = "compose" if name.startswith("compose") else "settings" if name.startswith("settings") else "chat"
         url = f"http://127.0.0.1:{SERVER_PORT}/{page}.html?window=1&scenario={name}&{SCENARIOS[name]}"
         command = [EDGE, "--headless=new", "--disable-gpu", f"--user-data-dir={profile}", "--window-size=440,820",
                    "--virtual-time-budget=90000", "--dump-dom", url]

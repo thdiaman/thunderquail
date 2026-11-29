@@ -55,7 +55,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_bytes(DATA.read_bytes(), "application/json")
         if route in ("/__mock.js", "/__scenarios.js"):
             return self.send_bytes((HARNESS / route[3:]).read_bytes(), "text/javascript")
-        if route in ("/chat.html", "/compose.html"):
+        if route in ("/chat.html", "/compose.html", "/settings.html"):
             html = (EXTENSION / route[1:]).read_text(encoding="utf-8")
             html = html.replace("<head>", '<head>\n<script src="/__mock.js"></script>\n<script src="/__scenarios.js" defer></script>', 1)
             return self.send_bytes(html.encode("utf-8"), "text/html; charset=utf-8")
