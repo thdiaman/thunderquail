@@ -40,9 +40,16 @@
         <span id="index-label">Index</span>
       </button>
       <span id="model" class="model-chip" hidden></span>
+      <span id="debug-chip" class="debug-chip" title="The debug log is on. Change it in Settings > Privacy."></span>
       <button id="new-chat" type="button">New chat</button>
+      <button id="more-button" class="chat-ghost" type="button" popovertarget="more-menu" aria-haspopup="menu" aria-expanded="false" aria-label="More actions" title="More actions">⋯</button>
       <button id="settings" class="chat-ghost" type="button"><span aria-hidden="true">⚙</span> Settings</button>
     </header>
+    <div id="more-menu" popover role="menu" aria-labelledby="more-button">
+      <button class="chat-ghost" type="button" role="menuitem" data-more="copy">Copy conversation</button>
+      <button class="chat-ghost" type="button" role="menuitem" data-more="save">Save as Markdown</button>
+      <button class="chat-ghost" type="button" role="menuitem" data-more="clear">Clear conversation</button>
+    </div>
     <div id="index-panel" popover aria-labelledby="index-panel-title">
       <strong id="index-panel-title">Index</strong>
       <p id="index-detail"></p>

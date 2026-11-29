@@ -3,6 +3,8 @@ import { readEmailContext, selectedEmail } from "./email-context.mjs";
 import { chatProvider } from "./provider.mjs";
 import { buildChatMessage, companionSearchUrl, isCompanionToken } from "./companion-search.mjs";
 import { mailAccountName } from "./draft-identity.mjs";
+import { conversationFileName, conversationMarkdown, conversationText, collectTurns, rowsToText } from "./conversation-export.mjs";
+import { debugLog, errorInfo, initDebugLog, setLogSecrets, startTimer } from "./debug-log.mjs";
 import { collectToolDelta, getMailboxContext, isRemovalRequest, mailboxTools,
   planMailboxAction, refreshMailboxContext } from "./mailbox.mjs";
 import { describeIndex, fetchIndexStatus, folderLine, requestRescan } from "./index-status.mjs";
@@ -40,6 +42,9 @@ const indexDetail = document.querySelector("#index-detail");
 const indexFolders = document.querySelector("#index-folders");
 const indexRescan = document.querySelector("#index-rescan");
 const indexRescanStatus = document.querySelector("#index-rescan-status");
+const debugChip = document.querySelector("#debug-chip");
+const moreButton = document.querySelector("#more-button");
+const moreMenu = document.querySelector("#more-menu");
 const confirmMailbox = document.querySelector("#confirm-mailbox");
 const confirmSharing = document.querySelector("#confirm-sharing");
 const mailActions = {
@@ -137,6 +142,7 @@ let lastNewMail;
 let indexStatus = null;
 let indexGeneration = 0;
 let indexPollTimer;
+let lastLoggedIndexState;
 
 async function activeMailTab() {
   const [tab] = await browser.tabs.query({ windowId, active: true });
@@ -171,6 +177,80 @@ const onMailSelection = tab => {
 };
 browser.mailTabs.onSelectedMessagesChanged.addListener(onMailSelection);
 browser.messageDisplay.onMessagesDisplayed.addListener(onMailSelection);
+
+function renderDebugChip(level) {
+  debugChip.textContent = level === "off" ? "" : `Debug: ${level}`;
+}
+
+function flashStatus(text) {
+  status.textContent = text;
+  setTimeout(() => {
+    if (status.textContent === text) status.textContent = "";
+  }, 2500);
+}
+
+function placeMoreMenu() {
+  const anchor = moreButton.getBoundingClientRect();
+  moreMenu.style.setProperty("--more-menu-anchor", `${anchor.left}px`);
+  moreMenu.style.setProperty("--more-menu-top", `${anchor.bottom + 3}px`);
+}
+
+moreMenu.addEventListener("beforetoggle", event => {
+  if (event.newState === "open") placeMoreMenu();
+});
+moreMenu.addEventListener("toggle", () => {
+  const open = moreMenu.matches(":popover-open");
+  moreButton.setAttribute("aria-expanded", String(open));
+  if (open) moreMenu.querySelector("button").focus({ preventScroll: true });
+});
+moreMenu.addEventListener("keydown", event => {
+  const items = [...moreMenu.querySelectorAll("button")];
+  const index = items.indexOf(document.activeElement);
+  const next = { ArrowDown: (index + 1) % items.length, ArrowUp: (index + items.length - 1) % items.length }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  items[next].focus();
+});
+
+for (const item of moreMenu.querySelectorAll("[data-more]")) {
+  item.addEventListener("click", async () => {
+    moreMenu.hidePopover();
+    moreButton.focus({ preventScroll: true });
+    const kind = item.dataset.more;
+    debugLog("ui", "menu", { action: kind });
+    if (kind === "clear") {
+      newChat.click();
+      return;
+    }
+    const turns = collectTurns(transcript);
+    if (!turns.length) {
+      flashStatus("There is no conversation yet.");
+      return;
+    }
+    if (kind === "copy") {
+      try {
+        await navigator.clipboard.writeText(conversationText(turns));
+        flashStatus("Conversation copied.");
+      } catch {
+        flashStatus("Could not copy to the clipboard.");
+      }
+      return;
+    }
+    try {
+      const url = URL.createObjectURL(new Blob([conversationMarkdown(turns)], { type: "text/markdown" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = conversationFileName();
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      flashStatus("Choose where to save the conversation.");
+    } catch {
+      flashStatus("Could not save the conversation.");
+    }
+  });
+}
 
 document.querySelector("#settings").addEventListener("click", async () => {
   try {
@@ -224,6 +304,13 @@ async function refreshIndexStatus() {
     indexStatus = null;
     view = describeIndex({ configured: true, error: error instanceof TypeError || error.name === "TimeoutError"
       ? "The companion is not responding." : error.message });
+  }
+  if (view.state !== lastLoggedIndexState) {
+    lastLoggedIndexState = view.state;
+    debugLog("index", "state", {
+      state: view.state, detail: view.detail, folders: view.folders.length,
+      indexed: view.folders.filter(folder => folder.state === "indexed").length, chunks: indexStatus?.chunks
+    });
   }
   renderIndexStatus(view);
   renderQuickActions();
@@ -334,6 +421,10 @@ async function reviewSharing(preview, reply, signal, { sources = [], types = [],
       for (const { source, share } of choices) if (share.checked) included.add(source.identity);
     }
     const blocked = choices.filter(({ checkbox }) => checkbox.checked).map(({ source }) => source);
+    debugLog("privacy", "sharing-review", {
+      approved, kind: draft ? "past-replies" : prompt ? "prompt" : "excerpts", sources: sources.length,
+      shared: included ? included.size : undefined, neverShareChosen: blocked.length, masked: types
+    });
     if (blocked.length) await excludeEmails(blocked);
     return approved;
   } finally {
@@ -431,6 +522,31 @@ function messageAction(label, icon, action) {
   return button;
 }
 
+// A Copy button that confirms itself ("Copied") and reports a clipboard failure through `report`.
+function copyButton(getText, { label = "Copy", report = message => { status.textContent = message; } } = {}) {
+  let timer;
+  const button = messageAction(label, "copy", async () => {
+    try {
+      await navigator.clipboard.writeText(getText());
+    } catch {
+      report("Could not copy to the clipboard.");
+      return;
+    }
+    debugLog("ui", "copy", { label });
+    clearTimeout(timer);
+    const icon = button.querySelector("use");
+    const text = button.lastElementChild;
+    icon.setAttribute("href", "#chat-icon-check");
+    text.textContent = "Copied";
+    timer = setTimeout(() => {
+      icon.setAttribute("href", "#chat-icon-copy");
+      text.textContent = label;
+    }, 1500);
+  });
+  button.lastElementChild.setAttribute("aria-live", "polite");
+  return button;
+}
+
 function showMessageActions(reply, { body, draft, message, email, sources = [], coverage }) {
   if (draft) {
     reply.classList.add("draft-body");
@@ -454,20 +570,7 @@ function showMessageActions(reply, { body, draft, message, email, sources = [], 
       button.disabled = false;
     }
   };
-  let copyFeedbackTimer;
-  const copy = messageAction("Copy", "copy", run(async () => {
-    await navigator.clipboard.writeText(draft || body);
-    clearTimeout(copyFeedbackTimer);
-    const icon = copy.querySelector("use");
-    const label = copy.lastElementChild;
-    icon.setAttribute("href", "#chat-icon-check");
-    label.textContent = "Copied";
-    copyFeedbackTimer = setTimeout(() => {
-      icon.setAttribute("href", "#chat-icon-copy");
-      label.textContent = "Copy";
-    }, 1500);
-  }, ""));
-  copy.lastElementChild.setAttribute("aria-live", "polite");
+  const copy = copyButton(() => draft || body, { report: message => { feedback.textContent = message; } });
   actions.append(copy);
   if (draft) {
     if (message) {
@@ -527,6 +630,8 @@ async function proposeMailboxAction(question, reply, signal) {
   const proposal = await planMailboxAction(calls[0], context, junkOnly);
   signal.throwIfAborted();
   document.querySelector("#mailbox-description").textContent = proposal.description;
+  debugLog("mailbox", "proposal", { action: calls[0].name, junkOnly, selected: context.selected.length },
+    { description: proposal.description });
   // Moves act on the Thunderbird selection, which may differ from the email being discussed.
   const warning = document.querySelector("#mailbox-warning");
   const elsewhere = calls[0].name.startsWith("move_selected_") && pinnedEmail &&
@@ -537,6 +642,7 @@ async function proposeMailboxAction(question, reply, signal) {
   if (!await confirm(confirmMailbox, document.querySelector("#cancel-action"),
     document.querySelector("#apply-action"), reply, signal)) {
     reply.textContent = "Mailbox action canceled.";
+    debugLog("mailbox", "canceled", { action: calls[0].name });
     return;
   }
   const current = await planMailboxAction(calls[0], await refreshMailboxContext(context, calls[0]), junkOnly);
@@ -548,6 +654,7 @@ async function proposeMailboxAction(question, reply, signal) {
   updateComposer();
   status.textContent = "Applying mailbox action…";
   await current.execute();
+  debugLog("mailbox", "applied", { action: calls[0].name });
   reply.textContent = `Mailbox action completed.\n\n${current.description}`;
 }
 
@@ -672,6 +779,7 @@ async function attachContext(message, scope = "email", automatic = false) {
   if (request || attachmentRequest || !endpoint || !message) return;
   const destination = endpoint;
   const operation = new AbortController();
+  const elapsedAttach = startTimer();
   attachmentRequest = operation;
   autoTarget = automatic ? message.id : undefined;
   updateComposer();
@@ -692,10 +800,17 @@ async function attachContext(message, scope = "email", automatic = false) {
       destination: destination.hostname });
     setAttachmentPreview(false);
     status.textContent = "";
+    debugLog("attach", "done", {
+      scope, automatic, chars: pinnedEmail.text.length, parts: pinnedEmail.parts.length, masked: pinnedEmail.masked,
+      ms: elapsedAttach()
+    }, { subject: pinnedEmail.subject });
     if (!automatic) prompt.focus();
     return true;
   } catch (error) {
-    if (!operation.signal.aborted) status.textContent = error.message;
+    if (!operation.signal.aborted) {
+      status.textContent = error.message;
+      debugLog("attach", "error", { scope, automatic, ...errorInfo(error) });
+    }
   } finally {
     if (attachmentRequest === operation) {
       attachmentRequest = undefined;
@@ -778,6 +893,12 @@ function showTurn(text, own = false) {
   body.className = "message-body";
   renderMarkdown(body, text);
   turn.append(body);
+  if (own) {
+    const footer = document.createElement("footer");
+    footer.className = "message-actions";
+    footer.append(copyButton(() => text));
+    turn.append(footer);
+  }
   transcript.append(turn);
   transcript.scrollTop = transcript.scrollHeight;
   return body;
@@ -864,6 +985,7 @@ function showMailResults(body, action, rows, attachment) {
   body.append(list);
   const actions = document.createElement("div");
   actions.className = "chat-chips";
+  actions.append(copyButton(() => rowsToText(rows), { label: "Copy list" }));
   const ask = (label, question, mode) => chip(label, async () => {
     if (request || attachmentRequest) {
       note.textContent = "Wait for the current request to finish.";
@@ -923,9 +1045,12 @@ async function runRelatedMail(action) {
       rows = await relatedMail(companion, await currentIndexStatus(request.signal), attached, settings.indexer_scope, request.signal);
     }
     request.signal.throwIfAborted();
+    debugLog("search", "related", { action, rows: rows.length, index: indexStatus?.searchable ? indexStatus.state : "unavailable" },
+      { subjects: rows.map(row => row.subject) });
     showMailResults(reply, action, rows, original);
     reply.scrollIntoView({ block: "start" });
   } catch (error) {
+    debugLog("search", "related-error", { action, ...errorInfo(error), aborted: request.signal.aborted });
     if (!newChatPending) reply.textContent = request.signal.aborted ? "Mail search stopped." : error.message;
   } finally {
     finishRequest();
@@ -979,6 +1104,7 @@ function showNewMailCard(body, options, found) {
   body.append(list);
   const actions = document.createElement("div");
   actions.className = "chat-chips";
+  actions.append(copyButton(() => rowsToText(rows), { label: "Copy list" }));
   if (rows.length > NEW_MAIL_LISTED) {
     const more = chip(`Show all ${rows.length}`, () => {
       addRows(NEW_MAIL_LISTED, rows.length);
@@ -1012,6 +1138,13 @@ function showNewMailCard(body, options, found) {
   lastNewMail = options;
 }
 
+function logNewMail(options, found, ms) {
+  debugLog("new-mail", "collected", {
+    unread: options.unread, since: options.since?.toISOString(), count: found.rows.length, folders: found.folders.length,
+    withoutId: found.withoutId, ms
+  }, { subjects: found.rows.slice(0, 100).map(row => row.subject) });
+}
+
 async function runNewMail(options, existingReply) {
   if (request || attachmentRequest) return;
   const reply = existingReply ?? showTurn("");
@@ -1019,11 +1152,14 @@ async function runNewMail(options, existingReply) {
   updateComposer();
   status.textContent = "Checking Thunderbird…";
   try {
+    const elapsed = startTimer();
     const found = await collectNewMail(options, request.signal);
     request.signal.throwIfAborted();
+    logNewMail(options, found, elapsed());
     showNewMailCard(reply, options, found);
     reply.scrollIntoView({ block: "start" });
   } catch (error) {
+    debugLog("new-mail", "error", { ...errorInfo(error), aborted: request.signal.aborted });
     if (!newChatPending) reply.textContent = request.signal.aborted ? "Check stopped." : error.message;
   } finally {
     finishRequest();
@@ -1049,6 +1185,8 @@ async function summarizeNewMail(card, options, found) {
     transcript.scrollTop = transcript.scrollHeight;
   };
   const labels = { reading: "Reading emails", summarizing: "Summarizing", combining: "Combining summaries", writing: "Writing the digest" };
+  const elapsedDigest = startTimer();
+  debugLog("new-mail", "digest-start", { emails: found.rows.length });
   try {
     const summary = await summarizeInBatches(found.rows, {
       signal: request.signal,
@@ -1060,6 +1198,7 @@ async function summarizeNewMail(card, options, found) {
         { role: "user", content: JSON.stringify({ request: `Digest of ${description}`, ...payload }) }
       ], request.signal, stream ? paint : () => {}),
       onProgress: ({ phase, done, total }) => {
+        debugLog("new-mail", "digest-progress", { phase, done, total, ms: elapsedDigest() });
         status.textContent = `${labels[phase]}${total > 1 ? ` (${Math.min(done + 1, total)} of ${total})` : ""}…`;
       }
     });
@@ -1070,6 +1209,9 @@ async function summarizeNewMail(card, options, found) {
       return;
     }
     renderMarkdown(digest, summary.digest);
+    digest.dataset.raw = summary.digest;
+    debugLog("new-mail", "digest-done", { emails: found.rows.length, shared: summary.shared, chars: summary.digest.length,
+      ms: elapsedDigest() });
     result.textContent = `Covered ${summary.shared} of ${found.rows.length} emails.` +
       (summary.shared < found.rows.length ? " The rest were excluded from sharing or have no stable ID." : "");
     showMessageActions(result, { body: digest.innerText, sources: [] });
@@ -1077,6 +1219,7 @@ async function summarizeNewMail(card, options, found) {
     lastResult = "digest";
     lastNewMail = options;
   } catch (error) {
+    debugLog("new-mail", "digest-error", { ...errorInfo(error), aborted: request.signal.aborted, ms: elapsedDigest() });
     digest.classList.remove("streaming");
     if (!newChatPending) digest.textContent = request.signal.aborted ? "Summary stopped." : error.message;
   } finally {
@@ -1092,6 +1235,7 @@ function widenNewMail() {
 
 function runQuickAction(action) {
   if (request || attachmentRequest) return;
+  debugLog("chat", "quick-action", { id: action.id, kind: action.kind });
   switch (action.kind) {
     case "run":
       runQuestion(action.prompt);
@@ -1156,6 +1300,7 @@ prompt.addEventListener("input", () => {
 window.addEventListener("resize", () => {
   resizePrompt();
   if (indexPanel.matches(":popover-open")) placeIndexPanel();
+  if (moreMenu.matches(":popover-open")) placeMoreMenu();
 });
 send.addEventListener("click", () => {
   if (request && !applyingAction) {
@@ -1176,7 +1321,10 @@ prompt.addEventListener("keydown", event => {
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
     event.preventDefault();
-    if (indexPanel.matches(":popover-open")) {
+    if (moreMenu.matches(":popover-open")) {
+      moreMenu.hidePopover();
+      moreButton.focus();
+    } else if (indexPanel.matches(":popover-open")) {
       indexPanel.hidePopover();
       indexStatusButton.focus();
     } else if (!confirmSharing.hidden) {
@@ -1245,6 +1393,11 @@ async function runQuestion(question, turn, mailContext) {
   reply.textContent = note.textContent = note.title = result.textContent = "";
   const scope = settings.indexer_scope;
   lastResult = undefined;
+  const elapsedTurn = startTimer();
+  debugLog("chat", "question", {
+    chars: question.length, attachment: Boolean(turn.attachment), attachmentScope: turn.attachment?.scope,
+    mode: turn.mailContext?.mode, retry: Boolean(retryButton)
+  }, { question });
   request = new AbortController();
   setAttachmentPreview(false);
   updateComposer();
@@ -1406,6 +1559,7 @@ Use draft_email when the user asks to write a new message. Use open_reply_draft 
       if (!parameters || Array.isArray(parameters) || typeof parameters !== "object") {
         throw new Error("The chat model returned invalid tool arguments.");
       }
+      debugLog("chat", "tool", { name, argumentKeys: Object.keys(parameters) }, { arguments: parameters });
       reply.textContent = streamedText = "";
       if (name === mailboxRouter[0].function.name && !Object.keys(parameters).length) {
         status.textContent = "Preparing a mailbox proposal…";
@@ -1419,8 +1573,10 @@ Use draft_email when the user asks to write a new message. Use open_reply_draft 
       if (name === newMailTool.function.name) {
         const options = newMailOptions(parameters);
         status.textContent = "Checking Thunderbird…";
+        const elapsed = startTimer();
         const found = await collectNewMail(options, request.signal);
         request.signal.throwIfAborted();
+        logNewMail(options, found, elapsed());
         showNewMailCard(reply, options, found);
         status.textContent = "";
         return;
@@ -1444,6 +1600,7 @@ Use draft_email when the user asks to write a new message. Use open_reply_draft 
         throw new Error("The chat model requested an unavailable tool or supplied invalid arguments.");
       }
       status.textContent = "Searching mail…";
+      const elapsedSearch = startTimer();
       const search = await searchMail(companion, await currentIndexStatus(request.signal), {
         query: text("query"), from: text("from") || undefined, since: text("since") || undefined,
         before: text("before") || undefined
@@ -1451,6 +1608,13 @@ Use draft_email when the user asks to write a new message. Use open_reply_draft 
       request.signal.throwIfAborted();
       searchNote = search.note;
       const retrieved = search.rows;
+      debugLog("search", "done", {
+        index: indexStatus?.searchable ? indexStatus.state : "unavailable", indexFolders: indexStatus?.folders?.length,
+        shared: retrieved.length, coverage: searchNote, ms: elapsedSearch()
+      }, {
+        query: text("query"), from: text("from"), since: text("since"), before: text("before"),
+        subjects: retrieved.map(row => row.subject)
+      });
       let searchResult = { status: "no_results", coverage: searchNote };
       if (retrieved.length) {
         status.textContent = "";
@@ -1500,6 +1664,7 @@ Use draft_email when the user asks to write a new message. Use open_reply_draft 
       request.signal.throwIfAborted();
     } else {
       renderMarkdown(reply, answer);
+      reply.dataset.raw = answer;
     }
     showMessageActions(reply, { body: reply.innerText, draft, message: replyMessage, email: attachedEmail, sources: matches,
       coverage: matches.length ? searchNote : undefined });
@@ -1511,12 +1676,14 @@ Use draft_email when the user asks to write a new message. Use open_reply_draft 
       showIndexedSources(reply, matches, answer);
     }
   } catch (error) {
+    debugLog("chat", "error", { ...errorInfo(error), aborted: request.signal.aborted });
     finishStreaming(!newChatPending);
     if (!newChatPending) {
       if (reply.textContent) renderMarkdown(reply, reply.textContent);
       showReplyResult(turn, request.signal.aborted ? "Reply stopped." : error.message, !applyingAction);
     }
   } finally {
+    debugLog("chat", "turn-end", { ms: elapsedTurn(), result: lastResult ?? "answer", aborted: request?.signal.aborted });
     finishRequest();
   }
 }
@@ -1535,6 +1702,7 @@ form.addEventListener("submit", event => {
   } else if (command === "use similar past replies") local = () => runRelatedMail("past");
   if (local) {
     if (request || attachmentRequest) return;
+    debugLog("chat", "shortcut", { command });
     prompt.value = "";
     resizePrompt();
     local();
@@ -1587,6 +1755,11 @@ async function loadSettings() {
       // Ignore an invalid companion URL while keeping chat available.
     }
     companion = nextCompanion;
+    setLogSecrets([settings.api_key, settings.indexer_token]);
+    debugLog("settings", "loaded", {
+      provider: endpoint.host, model: settings.chat_model, companion: Boolean(companion),
+      scope: settings.indexer_scope === "all" ? "all" : "custom", autoAttach: settings.auto_attach_email !== false
+    });
     refreshIndexStatus();
     model.textContent = settings.chat_model;
     model.title = `${settings.chat_model} · Prompts and included mail go to ${endpoint.origin} when you send.`;
@@ -1620,6 +1793,9 @@ browser.storage.onChanged.addListener((changes, area) => {
   }
 });
 
+addEventListener("error", event => debugLog("page", "error", { message: event.message, source: event.filename, line: event.lineno }));
+addEventListener("unhandledrejection", event => debugLog("page", "unhandled-rejection", errorInfo(event.reason)));
+initDebugLog("chat", { onChange: renderDebugChip });
 showEmptyHint();
 loadSettings();
 refreshFollowedEmail();
