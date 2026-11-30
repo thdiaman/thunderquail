@@ -13,7 +13,7 @@
     <form id="settings" novalidate>
       <fieldset id="fields" disabled>
         <div class="settings-tabs" role="tablist" aria-label="Settings sections">
-          <button id="model-tab" type="button" role="tab" aria-controls="model-panel" aria-selected="true">Chat &amp; compose</button>
+          <button id="model-tab" type="button" role="tab" aria-controls="model-panel" aria-selected="true">Assistant</button>
           <button id="writing-tab" type="button" role="tab" aria-controls="writing-panel" aria-selected="false" tabindex="-1">Writing</button>
           <button id="indexing-tab" type="button" role="tab" aria-controls="indexing-panel" aria-selected="false" tabindex="-1">Indexing</button>
           <button id="privacy-tab" type="button" role="tab" aria-controls="privacy-panel" aria-selected="false" tabindex="-1">Privacy</button>
@@ -43,6 +43,14 @@
             <span id="chat-test-status" class="settings-feedback" role="status"></span>
           </div>
           <label class="settings-checkbox"><input id="auto_attach_email" name="auto_attach_email" type="checkbox"> Auto-attach selected email on new chat</label>
+          <div class="settings-group">
+            <h2>Memory</h2>
+            <div class="settings-field">
+              <label for="assistant_memory">What the assistant should remember</label>
+              <textarea id="assistant_memory" name="assistant_memory" rows="6" maxlength="2000" aria-describedby="memory-hint" placeholder="One note per line, for example: Newsletters from news@example.com are not important; offer to mark them as read."></textarea>
+              <small id="memory-hint">These notes go to your chat provider with every chat message, so keep secrets out of them. While you chat, the assistant can propose a note, and you decide whether to save it. Delete a line to forget it. Notes never change anything by themselves: every change to your mail is still confirmed first.</small>
+            </div>
+          </div>
         </section>
 
         <section id="writing-panel" role="tabpanel" aria-labelledby="writing-tab" hidden>

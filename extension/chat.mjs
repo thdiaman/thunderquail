@@ -10,6 +10,7 @@ import {
   compressNumbers, describeMarkAction, listedText, markListedTool, parseMarkArguments, senderName, shareListedTool
 } from "./listed-mail.mjs";
 import { createMailList } from "./mail-list.mjs";
+import { addNote, hasNote, memoryGuidance, parseNote, rememberTool } from "./memory.mjs";
 import { collectToolDelta, getMailboxContext, isRemovalRequest, mailboxTools,
   planMailboxAction, refreshMailboxContext } from "./mailbox.mjs";
 import { describeIndex, fetchIndexStatus, folderLine, requestRescan } from "./index-status.mjs";
@@ -58,6 +59,7 @@ const debugChip = document.querySelector("#debug-chip");
 const moreButton = document.querySelector("#more-button");
 const moreMenu = document.querySelector("#more-menu");
 const confirmMailbox = document.querySelector("#confirm-mailbox");
+const confirmMemory = document.querySelector("#confirm-memory");
 const confirmSharing = document.querySelector("#confirm-sharing");
 const mailActions = {
   similar: "Related emails",
@@ -672,9 +674,17 @@ async function proposeMailboxAction(question, reply, signal) {
     { role: "user", content: JSON.stringify({ request: question, mailbox: context.data }) }
   ], signal, () => {}, { tools: mailboxTools(junkOnly), onToolCall: delta => collectToolDelta(calls, delta) });
   signal.throwIfAborted();
+  calls.splice(0, calls.length, ...calls.filter(Boolean).slice(0, 1));
   if (!calls.length) {
     renderMarkdown(reply, answer.trim() || "The provider did not propose an action.");
-    return;
+    return reply;
+  }
+  // What the model wrote with the proposal stays on screen. The outcome goes in a bubble of its own.
+  let target = reply;
+  if (answer.trim()) {
+    renderMarkdown(reply, answer);
+    reply.dataset.raw = answer;
+    target = showTurn("");
   }
 
   const proposal = await planMailboxAction(calls[0], context, junkOnly);
@@ -689,11 +699,12 @@ async function proposeMailboxAction(question, reply, signal) {
   warning.hidden = !elsewhere;
   warning.textContent = elsewhere
     ? `These are the messages selected in Thunderbird, not the email you are discussing (“${pinnedEmail.subject}”).` : "";
+  status.textContent = "";
   if (!await confirm(confirmMailbox, document.querySelector("#cancel-action"),
-    document.querySelector("#apply-action"), reply, signal)) {
-    reply.textContent = "Mailbox action canceled.";
+    document.querySelector("#apply-action"), target, signal)) {
+    target.textContent = "Mailbox action canceled.";
     debugLog("mailbox", "canceled", { action: calls[0].name });
-    return;
+    return target;
   }
   const current = await planMailboxAction(calls[0], await refreshMailboxContext(context, calls[0]), junkOnly);
   if (current.description !== proposal.description || current.identity !== proposal.identity) {
@@ -705,7 +716,8 @@ async function proposeMailboxAction(question, reply, signal) {
   status.textContent = "Applying mailbox action…";
   await current.execute();
   debugLog("mailbox", "applied", { action: calls[0].name });
-  reply.textContent = `Mailbox action completed.\n\n${current.description}`;
+  target.textContent = `Mailbox action completed.\n\n${current.description}`;
+  return target;
 }
 
 function showAttachment() {
@@ -765,7 +777,7 @@ function resetConversation(clearPrompt = false) {
   autoTarget = undefined;
   autoFollow = true;
   history.length = 0;
-  for (const panel of [confirmSharing, confirmMailbox]) {
+  for (const panel of [confirmSharing, confirmMailbox, confirmMemory]) {
     panel.hidden = true;
     document.body.append(panel);
   }
@@ -1355,7 +1367,7 @@ let activityStarted = 0;
 let activityShowTimer;
 let activityTick;
 
-const isWorking = () => Boolean(request || attachmentRequest || applyingAction) && confirmSharing.hidden && confirmMailbox.hidden;
+const isWorking = () => Boolean(request || attachmentRequest || applyingAction) && confirmSharing.hidden && confirmMailbox.hidden && confirmMemory.hidden;
 
 function renderActivity() {
   activityText.textContent = status.textContent || "Working…";
@@ -1451,6 +1463,8 @@ document.addEventListener("keydown", event => {
     } else if (!confirmSharing.hidden) {
       if (confirmSharing.hasAttribute("data-draft-review")) request?.abort();
       else document.querySelector("#skip-sharing").click();
+    } else if (!confirmMemory.hidden) {
+      document.querySelector("#skip-memory").click();
     } else if (!confirmMailbox.hidden) {
       document.querySelector("#cancel-action").click();
     } else {
@@ -1493,6 +1507,41 @@ function listGuidance() {
   const { rows, options, folders, shared } = activeList;
   return `\n\nThe user has a numbered list of ${rows.length} emails on screen (${describeNewMail(options, rows.length, folders.length)}) and can see all of it. ${
     shared ? "Its subjects, senders and dates are in this conversation." : "You have not read its contents. If you need them, call share_listed_emails and the user decides whether to share."} Cite emails by their list number in square brackets, such as [12]. Do not call list_new_mail again unless the user asks for a different set of emails. To mark emails as read or unread, call mark_listed_mail with the number of every email you mean to change, or all for the whole list. The user confirms exactly which emails change before anything happens, so never name a different set of emails in your reply than the ones you pass to the tool, and never say mail was changed before they confirmed. You cannot change mail any other way.`;
+}
+
+// The assistant may propose a note. Nothing is saved until the user approves it, and the user can edit it first.
+async function proposeMemory(parameters, anchor, signal) {
+  let note;
+  try {
+    note = parseNote(parameters);
+  } catch (error) {
+    return { status: "invalid", reason: error.message };
+  }
+  const secrets = [settings.api_key, settings.indexer_token];
+  note = redactCredentials(note, secrets).text;
+  if (hasNote(settings.assistant_memory, note)) return { status: "already_remembered" };
+  const field = document.querySelector("#memory-note");
+  field.value = note;
+  document.querySelector("#memory-destination").textContent =
+    `Saved in Settings > Assistant > Memory. The notes go to ${endpoint.hostname} with every message.`;
+  status.textContent = "";
+  const approved = await confirm(confirmMemory, document.querySelector("#skip-memory"),
+    document.querySelector("#save-memory"), anchor, signal);
+  signal.throwIfAborted();
+  const edited = redactCredentials(field.value, secrets).text;
+  debugLog("memory", "proposal", { approved, chars: edited.length }, { note: edited });
+  if (!approved) return { status: "declined" };
+  const result = addNote(settings.assistant_memory, edited);
+  if (result.status !== "saved") {
+    flashStatus(result.status === "memory_full" ? "Memory is full. Edit it in Settings to make room."
+      : result.status === "empty" ? "The note was empty." : "That is already remembered.");
+    return result.status === "memory_full"
+      ? { status: "memory_full", note: "Tell the user the memory is full (2,000 characters) and that they can make room by editing it in Settings > Assistant > Memory." }
+      : { status: result.status };
+  }
+  await browser.storage.local.set({ assistant_memory: result.memory });
+  settings.assistant_memory = result.memory;
+  return { status: "saved" };
 }
 
 async function shareListed(anchor, signal) {
@@ -1731,7 +1780,7 @@ ${emailWritingPrompt(settings)}` },
       return;
     }
     const currentTools = () => [
-      ...mailboxRouter, draftTool, searchTool, newMailTool, ...(replyMessage ? [replyTool] : []),
+      ...mailboxRouter, draftTool, searchTool, newMailTool, rememberTool, ...(replyMessage ? [replyTool] : []),
       ...(activeList ? [...(activeList.shared ? [] : [shareListedTool]), markListedTool] : [])
     ];
     status.textContent = "Generating…";
@@ -1742,7 +1791,7 @@ ${writingPrompt(settings)}
 
 In an email-context request, viewer_name is the Thunderbird user's display name. Explain the thread from that user's perspective. Attribute each message, agreement, and next step to the participant it belongs to. Address a participant as "you" only when the evidence identifies that participant as the Thunderbird user. If the user's identity or role is unclear, refer to participants by name or role and summarize in the third person.
 
-Use draft_email when the user asks to write a new message. Use open_reply_draft for a requested reply when available. Both tools return text for the user to review and open. If you write a draft without a drafting tool, including after indexed search, put the draft body in a fenced email-draft block. For email drafts, ${EMAIL_AUTHORSHIP_RULES}${listGuidance()}` },
+Use draft_email when the user asks to write a new message. Use open_reply_draft for a requested reply when available. Both tools return text for the user to review and open. If you write a draft without a drafting tool, including after indexed search, put the draft body in a fenced email-draft block. For email drafts, ${EMAIL_AUTHORSHIP_RULES}${listGuidance()}${memoryGuidance(settings.assistant_memory, text => redactCredentials(text, [settings.api_key, settings.indexer_token]).text)}` },
       ...history,
       userMessage
     ];
@@ -1771,22 +1820,29 @@ Use draft_email when the user asks to write a new message. Use open_reply_draft 
     let rounds = 0;
     while (calls.length) {
       if (++rounds > MAX_TOOL_ROUNDS) throw new Error("The chat model kept requesting tools without giving an answer.");
-      const { id, name, arguments: args } = calls[0];
+      // A model may ask for several tools at once. The first is used, and the others are answered as skipped.
+      const batch = calls.filter(Boolean);
+      const { id, name, arguments: args } = batch[0];
       const callId = id || `call_${rounds}`;
       const parameters = JSON.parse(args || "{}");
       if (!parameters || Array.isArray(parameters) || typeof parameters !== "object") {
         throw new Error("The chat model returned invalid tool arguments.");
       }
       calls.length = 0;
-      debugLog("chat", "tool", { name, argumentKeys: Object.keys(parameters), round: rounds }, { arguments: parameters });
+      debugLog("chat", "tool", { name, argumentKeys: Object.keys(parameters), round: rounds, requested: batch.length }, { arguments: parameters });
+      // Text the model wrote alongside the tool call stays on screen, in its own bubble. What follows goes in a new one.
+      if (answer.trim()) {
+        output.dataset.raw = answer;
+        output = showTurn("");
+      }
       output.textContent = streamedText = "";
       let toolResult;
       if (name === mailboxRouter[0].function.name && !Object.keys(parameters).length) {
         status.textContent = "Preparing a mailbox proposal…";
-        await proposeMailboxAction(question, output, request.signal);
+        const shown = await proposeMailboxAction(question, output, request.signal);
         request.signal.throwIfAborted();
         lastResult = "mailbox";
-        if (output.textContent) showMessageActions(output, { body: output.innerText, email: attachedEmail });
+        if (shown.textContent) showMessageActions(shown, { body: shown.innerText, email: attachedEmail });
         status.textContent = "";
         return;
       } else if (name === newMailTool.function.name) {
@@ -1806,6 +1862,8 @@ Use draft_email when the user asks to write a new message. Use open_reply_draft 
             : "There is nothing to list."
         };
         output = showTurn("");
+      } else if (name === rememberTool.function.name) {
+        toolResult = await proposeMemory(parameters, output, request.signal);
       } else if (name === shareListedTool.function.name && !Object.keys(parameters).length) {
         toolResult = await shareListed(output, request.signal);
       } else if (name === markListedTool.function.name) {
@@ -1879,9 +1937,16 @@ Use draft_email when the user asks to write a new message. Use open_reply_draft 
       }
       messages[messages.length - 1] = buildChatMessage(question, await allowedAttachment(turn.attachment));
       request.signal.throwIfAborted();
+      const skipped = batch.slice(1).map((call, index) => ({ ...call, id: call.id || `call_${rounds}_${index + 2}` }));
       messages.push(
-        { role: "assistant", content: answer || null, tool_calls: [{ id: callId, type: "function", function: { name, arguments: args } }] },
-        { role: "tool", tool_call_id: callId, content: JSON.stringify(toolResult) }
+        { role: "assistant", content: answer || null, tool_calls: [
+          { id: callId, type: "function", function: { name, arguments: args } },
+          ...skipped.map(call => ({ id: call.id, type: "function", function: { name: call.name, arguments: call.arguments } }))
+        ] },
+        { role: "tool", tool_call_id: callId, content: JSON.stringify(toolResult) },
+        ...skipped.map(call => ({ role: "tool", tool_call_id: call.id, content: JSON.stringify({
+          status: "skipped", note: "Only one tool is used at a time. Call it again if it is still needed."
+        }) }))
       );
       status.textContent = "Generating…";
       answer = await streamChat(settings, messages, request.signal, onText, {
@@ -1968,7 +2033,7 @@ async function loadSettings() {
     const values = await browser.storage.local.get({
       base_url: "", api_key: "", chat_model: "",
       indexer_url: "", indexer_token: "", indexer_timeout: "2", indexer_scope: "all",
-      auto_attach_email: true, writing_prompt: "", writing_profile: "", clear_chat: ""
+      auto_attach_email: true, writing_prompt: "", writing_profile: "", clear_chat: "", assistant_memory: ""
     });
     if (generation !== settingsGeneration) return;
     ({ settings, endpoint } = chatProvider(values));
@@ -2006,7 +2071,8 @@ async function loadSettings() {
     setLogSecrets([settings.api_key, settings.indexer_token]);
     debugLog("settings", "loaded", {
       provider: endpoint.host, model: settings.chat_model, companion: Boolean(companion),
-      scope: settings.indexer_scope === "all" ? "all" : "custom", autoAttach: settings.auto_attach_email !== false
+      scope: settings.indexer_scope === "all" ? "all" : "custom", autoAttach: settings.auto_attach_email !== false,
+      memoryChars: (settings.assistant_memory ?? "").length
     });
     refreshIndexStatus();
     model.textContent = settings.chat_model;
@@ -2026,6 +2092,7 @@ async function loadSettings() {
 
 browser.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
+  if (changes.assistant_memory && settings) settings.assistant_memory = changes.assistant_memory.newValue ?? "";
   if (followedEmail && exclusionChanged(changes, mailIdentity(followedEmail.headerMessageId))) {
     refreshExclusionState();
   }

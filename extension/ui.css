@@ -413,6 +413,7 @@ body.settings {
 }
 
 #confirm-sharing h2,
+#confirm-memory h2,
 #confirm-mailbox h2 {
   font-size: 1rem;
   margin: 0 0 0.4rem;
@@ -1248,8 +1249,7 @@ body.settings {
   gap: 3px;
 }
 
-.activity-dots i,
-.message-body:empty::before {
+.activity-dots i {
   animation: quail-pulse 1.2s ease-in-out infinite;
 }
 
@@ -1286,13 +1286,9 @@ body.settings {
   accent-color: #16696c;
 }
 
-/* While the assistant works, a reply that has not started yet shows that it is coming. */
-.working .assistant-turn .message-body:empty::before {
-  content: "";
-  display: inline-block;
-  width: 1.6em;
-  height: 0.5em;
-  background: radial-gradient(circle, #16696c 38%, transparent 42%) 0 0 / 0.53em 0.5em repeat-x;
+/* A reply bubble with nothing in it yet stays hidden, unless it holds something else, such as a confirmation. The activity bar is the one sign that work is going on. */
+.assistant-turn:has(> .message-body:empty):not(:has(> :not(.message-body, .reply-result:empty))) {
+  display: none;
 }
 
 .working #status {
@@ -1305,8 +1301,7 @@ body.settings {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .activity-dots i,
-  .message-body:empty::before {
+  .activity-dots i {
     animation: none;
     opacity: 0.7;
   }
@@ -1506,6 +1501,7 @@ body.settings {
 }
 
 .overlay-chat #confirm-mailbox,
+.overlay-chat #confirm-memory,
 .overlay-chat #confirm-sharing {
   margin-top: 8px;
   padding: 8px;

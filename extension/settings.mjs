@@ -11,6 +11,7 @@ const defaults = {
   api_key: "",
   chat_model: "",
   auto_attach_email: true,
+  assistant_memory: "",
   writing_prompt: DEFAULT_WRITING_PROMPT,
   writing_profile: "",
   indexer_url: DEFAULT_INDEXER_URL,
