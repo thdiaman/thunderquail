@@ -1,8 +1,12 @@
-// The row above the text box. It depends only on the current state and never lists a disabled action.
+// The row above the text box. "What's new?" is always first, because it is useful in every state, so that clicking an email
+// never makes it disappear. The chips after it depend only on the current state and never include a disabled action.
 // kind "run" sends `prompt` as a question, "fill" puts `text` in the box for the user to finish,
 // and the other kinds are handled by dedicated code.
 
 const run = (id, label, prompt) => ({ id, label, kind: "run", prompt });
+
+const WHATS_NEW = { id: "whats-new", label: "What's new?", title: "Show what is new in your mail", kind: "whatsnew" };
+const RELATED = { id: "related", label: "Related", title: "Find emails related to this one", kind: "related" };
 
 export const PROMPTS = {
   summarize: "Summarize the attached email context.",
@@ -17,14 +21,10 @@ export const PROMPTS = {
   moreResults: "Show more results for the same search."
 };
 
-/**
- * @param {{hasEmail: boolean, result?: string, canUsePastReplies?: boolean, canWiden?: boolean}} state
- * `result` is the kind of the last assistant result: summary, draft, digest, search or mailbox.
- */
-export function chatActions({ hasEmail, result, canUsePastReplies = false, canWiden = false }) {
+function contextual({ hasEmail, result, canUsePastReplies, canWiden }) {
   switch (result) {
     case "summary":
-      return [run("reply", "Draft a reply", PROMPTS.reply), { id: "related", label: "Find related emails", kind: "related" }];
+      return [run("reply", "Draft a reply", PROMPTS.reply), RELATED];
     case "draft":
       return [
         run("shorter", "Shorter", PROMPTS.shorter),
@@ -47,11 +47,19 @@ export function chatActions({ hasEmail, result, canUsePastReplies = false, canWi
     default:
       return hasEmail
         ? [run("summarize", "Summarize", PROMPTS.summarize), run("action-items", "Action items", PROMPTS.actionItems),
-          run("reply", "Draft a reply", PROMPTS.reply), { id: "related", label: "Find related emails", kind: "related" }]
-        : [{ id: "whats-new", label: "What's new?", kind: "whatsnew" },
-          { id: "find", label: "Find an email", kind: "fill", text: "Find the email about " },
+          run("reply", "Draft a reply", PROMPTS.reply), RELATED]
+        : [{ id: "find", label: "Find an email", kind: "fill", text: "Find the email about " },
           { id: "write", label: "Write an email", kind: "fill", text: "Write an email to " }];
   }
+}
+
+/**
+ * @param {{hasEmail: boolean, result?: string, canUsePastReplies?: boolean, canWiden?: boolean}} state
+ * `hasEmail` is true while an email is in use. `result` is the kind of the last assistant result:
+ * summary, draft, digest, search or mailbox.
+ */
+export function chatActions({ hasEmail, result, canUsePastReplies = false, canWiden = false }) {
+  return [WHATS_NEW, ...contextual({ hasEmail, result, canUsePastReplies, canWiden })];
 }
 
 /** The examples shown in an empty chat. They teach what the assistant can do, and are not a second row of buttons. */

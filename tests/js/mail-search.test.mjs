@@ -300,15 +300,28 @@ describe("index status", () => {
 describe("quick actions", () => {
   const labels = state => chatActions(state).map(action => action.label);
 
-  test("the row follows the state and never lists disabled actions", () => {
+  test("What's new is always first, and the rest follows the state without disabled actions", () => {
     assert.deepEqual(labels({ hasEmail: false }), ["What's new?", "Find an email", "Write an email"]);
-    assert.deepEqual(labels({ hasEmail: true }), ["Summarize", "Action items", "Draft a reply", "Find related emails"]);
-    assert.deepEqual(labels({ hasEmail: true, result: "summary" }), ["Draft a reply", "Find related emails"]);
-    assert.deepEqual(labels({ hasEmail: true, result: "draft" }), ["Shorter", "More formal", "Friendlier", "Translate"]);
+    assert.deepEqual(labels({ hasEmail: true }), ["What's new?", "Summarize", "Action items", "Draft a reply", "Related"]);
+    assert.deepEqual(labels({ hasEmail: true, result: "summary" }), ["What's new?", "Draft a reply", "Related"]);
+    assert.deepEqual(labels({ hasEmail: true, result: "draft" }), ["What's new?", "Shorter", "More formal", "Friendlier", "Translate"]);
     assert.deepEqual(labels({ hasEmail: true, result: "draft", canUsePastReplies: true }).at(-1), "Use my past replies");
-    assert.deepEqual(labels({ hasEmail: false, result: "digest" }), ["What needs a reply?", "Action items from these"]);
+    assert.deepEqual(labels({ hasEmail: false, result: "digest" }), ["What's new?", "What needs a reply?", "Action items from these"]);
     assert.deepEqual(labels({ hasEmail: false, result: "digest", canWiden: true }).at(-1), "Older emails");
-    assert.deepEqual(labels({ hasEmail: false, result: "search" }), ["Summarize these", "Show more results"]);
-    assert.deepEqual(labels({ hasEmail: true, result: "mailbox" }), []);
+    assert.deepEqual(labels({ hasEmail: false, result: "search" }), ["What's new?", "Summarize these", "Show more results"]);
+    assert.deepEqual(labels({ hasEmail: true, result: "mailbox" }), ["What's new?"]);
+  });
+
+  test("What's new is the same action in every state", () => {
+    for (const state of [{ hasEmail: false }, { hasEmail: true }, { hasEmail: true, result: "draft" }, { hasEmail: false, result: "mailbox" }]) {
+      const first = chatActions(state)[0];
+      assert.deepEqual([first.id, first.kind], ["whats-new", "whatsnew"]);
+    }
+  });
+
+  test("the short Related label explains itself in a tooltip", () => {
+    const related = chatActions({ hasEmail: true }).find(action => action.id === "related");
+    assert.equal(related.label, "Related");
+    assert.match(related.title, /related to this one/);
   });
 });
