@@ -1,0 +1,115 @@
+// The numbered email list the user sees (What's new). The assistant can read it only after the user approves sharing it,
+// and can mark emails from it as read only after the user confirms exactly which emails will change.
+//
+// One rule runs through all of it: the list on screen, the numbers the assistant cites, and the emails an action changes
+// are the same emails. Nothing is hidden behind a "show more", and an action never touches an email the user was not shown.
+
+const SUBJECT_LIMIT = 120;
+const SENDER_LIMIT = 60;
+
+export const shareListedTool = {
+  type: "function",
+  function: {
+    name: "share_listed_emails",
+    description: "Ask the user to share the subjects, senders and dates of the numbered email list on their screen with you. Call it when you need to read the list to answer, for example to judge which emails matter. The user must approve, and no email text is shared.",
+    parameters: { type: "object", properties: {}, additionalProperties: false }
+  }
+};
+
+export const markListedTool = {
+  type: "function",
+  function: {
+    name: "mark_listed_mail",
+    description: "Mark emails from the numbered list on the user's screen as read or unread, only when the user asked for it. Give every number you intend to change, never a sample, or set all to true for the whole list. The user sees and confirms exactly those emails before anything changes.",
+    parameters: {
+      type: "object",
+      properties: {
+        numbers: { type: "array", items: { type: "integer" }, description: "The list numbers, as shown in square brackets, of every email to change." },
+        all: { type: "boolean", description: "True to change every email in the list." },
+        read: { type: "boolean", description: "True to mark as read, false to mark as unread." }
+      },
+      required: ["read"],
+      additionalProperties: false
+    }
+  }
+};
+
+const shorten = (text, limit) => text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+
+export const senderName = from => String(from ?? "").replace(/\s*<[^>]*>\s*$/, "").trim() || String(from ?? "");
+
+/** "[12] Subject · Sender · date", as the assistant reads the list. */
+export function listedRowText(row, number, redact = text => text) {
+  const date = new Date(row.date);
+  const when = Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 16).replace("T", " ");
+  return `[${number}] ${redact(shorten(row.subject || "(no subject)", SUBJECT_LIMIT))} · ${redact(shorten(senderName(row.from), SENDER_LIMIT))}${when ? ` · ${when}` : ""}${row.unread ? " · unread" : ""}`;
+}
+
+/**
+ * The text the assistant is given once the user approves. Emails excluded with "Never share", and emails without a
+ * stable ID (which cannot be checked against the exclusions), are left out. They keep their numbers.
+ * @returns {{text: string, count: number, omitted: number}}
+ */
+export function listedText(rows, { excluded = new Map(), redact } = {}) {
+  const lines = [];
+  let omitted = 0;
+  for (const [index, row] of rows.entries()) {
+    if (!row.identity || excluded.has(row.identity)) omitted++;
+    else lines.push(listedRowText(row, index + 1, redact));
+  }
+  return { text: lines.join("\n"), count: lines.length, omitted };
+}
+
+/** "1–5, 8, 10–12" for a sorted list of numbers. */
+export function compressNumbers(numbers) {
+  const parts = [];
+  for (let index = 0; index < numbers.length;) {
+    let end = index;
+    while (end + 1 < numbers.length && numbers[end + 1] === numbers[end] + 1) end++;
+    parts.push(end === index ? `${numbers[index]}` : end === index + 1 ? `${numbers[index]}, ${numbers[end]}` : `${numbers[index]}–${numbers[end]}`);
+    index = end + 1;
+  }
+  return parts.join(", ");
+}
+
+/**
+ * Validates the assistant's request to change emails.
+ * @returns {{numbers: number[], read: boolean}} the list numbers to change, ascending and without duplicates
+ */
+export function parseMarkArguments(parameters, count) {
+  const invalid = message => { throw new Error(message); };
+  if (!count) invalid("There is no email list on screen to change.");
+  if (Object.keys(parameters).some(key => !["numbers", "all", "read"].includes(key))) {
+    invalid("The chat model supplied unexpected arguments for changing emails.");
+  }
+  if (typeof parameters.read !== "boolean") invalid("The chat model did not say whether to mark the emails as read or unread.");
+  const all = parameters.all === true;
+  const given = parameters.numbers;
+  const hasNumbers = Array.isArray(given) && given.length > 0;
+  if (all && hasNumbers) invalid("The chat model must give either email numbers or all, not both.");
+  if (all) return { numbers: Array.from({ length: count }, (_, index) => index + 1), read: parameters.read };
+  if (!hasNumbers) invalid("The chat model did not say which emails to change.");
+  const numbers = [...new Set(given)].sort((a, b) => a - b);
+  if (numbers.some(number => !Number.isInteger(number) || number < 1 || number > count)) {
+    invalid(`The chat model chose emails that are not in the list of ${count}.`);
+  }
+  return { numbers, read: parameters.read };
+}
+
+/**
+ * What the confirmation shows. It names every email that will change, with the same numbers as the list.
+ * @returns {{targets: object[], description: string, warning: string}}
+ */
+export function describeMarkAction(rows, numbers, read, redact = text => text) {
+  const targets = numbers.map(number => ({ number, row: rows[number - 1] })).filter(({ row }) => row.unread === read);
+  const verb = read ? "read" : "unread";
+  const alreadyDone = numbers.length - targets.length;
+  const lines = targets.map(({ number, row }) => `• ${listedRowText(row, number, redact).replace(/ · unread$/, "")}`);
+  return {
+    targets,
+    description: targets.length
+      ? `Mark ${targets.length} ${targets.length === 1 ? "email" : "emails"} as ${verb}:\n${lines.join("\n")}`
+      : `All ${numbers.length} of these emails are already ${verb}.`,
+    warning: numbers.length === rows.length ? "" : `This changes ${targets.length} of the ${rows.length} listed emails (${compressNumbers(targets.map(({ number }) => number))}).${alreadyDone ? ` ${alreadyDone} already ${read ? "read" : "unread"} ${alreadyDone === 1 ? "was" : "were"} left alone.` : ""}`
+  };
+}
