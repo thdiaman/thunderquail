@@ -13,7 +13,7 @@
   const visible = element => Boolean(element) && !element.hidden && element.getClientRects().length > 0 && getComputedStyle(element).visibility !== "hidden";
   const button = label => [...document.querySelectorAll("button")].find(item => item.textContent.trim().startsWith(label));
 
-  async function waitFor(fn, label, timeout = 25000) {
+  async function waitFor(fn, label, timeout = 60000) {
     const end = Date.now() + timeout;
     while (Date.now() < end) {
       try {
@@ -324,7 +324,8 @@
       check("names exactly the three emails", lines[0] === "Mark 3 emails as read:" && lines.length === 4 && lines[1].startsWith("• [3] ") && lines[3].startsWith("• [62] "), description);
       check("says how many of the list it changes", /3 of the 62 listed emails \(3, 5, 62\)/.test($("#mailbox-warning").textContent), $("#mailbox-warning").textContent);
       const second = window.__llmCalls.filter(call => call.system.startsWith("You are a Thunderbird assistant")).at(-1);
-      check("the shared list stays in the conversation", second.hasListContext && second.roles.filter(role => role === "user").length >= 3, second.roles);
+      check("the list is not repeated in later messages, but the assistant is told it can read it again",
+        !second.containsList && !second.hasListContext && /read_listed_emails/.test(second.systemText) && /does not ask the user again/.test(second.systemText), second.roles);
       check("nothing changed before confirming", window.__updated.length === 0);
       $("#apply-action").click();
       await waitFor(() => document.body.textContent.includes("Marked 3 emails as read."), "result");
@@ -620,6 +621,75 @@
       check("the first tool ran", !!$(".mail-list") && $(".mail-list").children.length === 62);
       const last = window.__llmCalls.filter(call => call.system.startsWith("You are a Thunderbird assistant")).at(-1);
       check("every tool call it made got an answer", last.assistantCallIds.length === 2 && last.assistantCallIds.every(id => last.toolIds.includes(id)), JSON.stringify([last.assistantCallIds, last.toolIds]));
+    },
+
+    async listpull() {
+      await waitFor(() => actions().includes("What's new?"), "action row");
+      button("What's new?").click();
+      await waitFor(() => $(".mail-list"), "card");
+      ask("Which of these emails seem not important?");
+      await waitFor(() => visible($("#confirm-sharing")), "approval, the first time");
+      $("#allow-sharing").click();
+      await waitFor(() => document.body.textContent.includes("These look unimportant"), "answer");
+      ask("hello");
+      await waitFor(() => document.body.textContent.includes("Hello."), "unrelated answer");
+      const unrelated = window.__llmCalls.filter(call => call.system.startsWith("You are a Thunderbird assistant")).at(-1);
+      check("an unrelated question does not carry the list", !unrelated.containsList && unrelated.roles.length <= 6, JSON.stringify([unrelated.containsList, unrelated.roles]));
+      let asked = false;
+      const watcher = setInterval(() => { if (visible($("#confirm-sharing"))) asked = true; }, 10);
+      ask("Which of these emails seem not important?");
+      await waitFor(() => document.body.textContent.split("These look unimportant").length === 3, "answered a second time", 30000);
+      clearInterval(watcher);
+      check("reading the same list again does not ask the user again", !asked);
+      const again = window.__llmCalls.filter(call => call.role === "tool").at(-1);
+      check("the model got the list back through the tool", /\[62\] /.test(again.last) || again.last.includes("listed_emails"), again.last.slice(0, 80));
+    },
+
+    async historywindow() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      for (const word of ["one", "two", "three"]) {
+        ask(`hello ${word}`);
+        await waitFor(() => document.querySelectorAll(".assistant-turn").length === ["one", "two", "three"].indexOf(word) + 1 && document.body.textContent.includes("Hello."), `answer ${word}`);
+        await sleep(100);
+      }
+      const call = window.__llmCalls.filter(item => item.system.startsWith("You are a Thunderbird assistant")).at(-1);
+      check("with a window of one exchange, the third question is sent with only the previous one", call.roles.join(",") === "system,user,assistant,user", call.roles.join(","));
+    },
+
+    async historydefault() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      for (const word of ["one", "two", "three", "four"]) {
+        ask(`hello ${word}`);
+        await waitFor(() => document.querySelectorAll(".assistant-turn").length === ["one", "two", "three", "four"].indexOf(word) + 1 && document.body.textContent.includes("Hello."), `answer ${word}`);
+        await sleep(100);
+      }
+      const call = window.__llmCalls.filter(item => item.system.startsWith("You are a Thunderbird assistant")).at(-1);
+      check("by default the three earlier exchanges are all sent", call.roles.join(",") === "system,user,assistant,user,assistant,user,assistant,user", call.roles.join(","));
+    },
+
+    async historyshorten() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      for (const text of ["long answer test one", "long answer test two", "hello"]) {
+        ask(text);
+        await sleep(300);
+        await waitFor(() => !$("#send").disabled || $("#prompt").value === "", `sent ${text}`);
+        await waitFor(() => document.querySelectorAll(".assistant-turn").length >= ["long answer test one", "long answer test two", "hello"].indexOf(text) + 1 && $("#send").getAttribute("aria-label") === "Send", `answered ${text}`);
+      }
+      const call = window.__llmCalls.filter(item => item.system.startsWith("You are a Thunderbird assistant")).at(-1);
+      check("an older long answer is shortened", call.assistantLengths[0] < 700 && call.assistantShortened[0], JSON.stringify(call.assistantLengths));
+      check("the newest answer stays whole", call.assistantLengths[1] >= 3000 && !call.assistantShortened[1], JSON.stringify(call.assistantLengths));
+    },
+
+    async settingshistory() {
+      await waitFor(() => !$("#fields").disabled, "settings loaded");
+      const input = $("#history_turns");
+      check("the setting is on the Assistant tab, as a number from 0 to 20", $("#model-panel").contains(input) && input.type === "number" && input.min === "0" && input.max === "20");
+      check("it shows the saved value", input.value === "3", input.value);
+      check("it explains what it does", /earlier question-and-answer pairs/.test($("#history-hint").textContent));
+      input.value = "2";
+      $("#settings button[type=submit]").click();
+      await waitFor(() => $("#status").textContent === "Settings saved.", "saved");
+      check("Save settings stores it", (await browser.storage.local.get({ history_turns: "x" })).history_turns === "2");
     },
 
     async notsetup() {

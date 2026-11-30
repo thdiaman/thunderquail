@@ -58,7 +58,7 @@
   const stored = {
     base_url: "http://mock-llm/v1", chat_model: "mock", api_key: "",
     indexer_url: configured ? `http://127.0.0.1:${port}` : "", indexer_token: configured ? "t".repeat(43) : "",
-    indexer_timeout: "5", indexer_scope: "all", auto_attach_email: true, assistant_memory: params.get("memory") ?? "", debug_log: params.get("debug") ?? "off"
+    indexer_timeout: "5", indexer_scope: "all", auto_attach_email: true, assistant_memory: params.get("memory") ?? "", history_turns: params.get("turns") ?? "6", debug_log: params.get("debug") ?? "off"
   };
   const accounts = data.accounts.map(account => ({ ...account, rootFolder: { id: `root-${account.id}`, accountId: account.id, isRoot: true, path: "/" } }));
 
@@ -148,6 +148,10 @@
       last: typeof last.content === "string" ? last.content.slice(0, 4000) : "",
       hasListContext: messages.some(item => item.role === "user" && typeof item.content === "string" && item.content.includes('"listed_emails"')),
       systemText: system,
+      containsList: messages.some(item => typeof item.content === "string" && item.content.includes("[62] ")),
+      assistantLengths: messages.filter(item => item.role === "assistant").map(item => String(item.content ?? "").length),
+      assistantShortened: messages.filter(item => item.role === "assistant").map(item => String(item.content ?? "").endsWith("[shortened]")),
+      totalChars: messages.reduce((total, item) => total + String(item.content ?? "").length, 0),
       assistantCallIds: (messages.findLast(item => item.role === "assistant" && item.tool_calls)?.tool_calls ?? []).map(item => item.id),
       toolIds: messages.filter(item => item.role === "tool").map(item => item.tool_call_id)
     };
@@ -180,7 +184,7 @@
       let result = {};
       try { result = JSON.parse(last.content); } catch { /* A plain text result. */ }
       if (result.status === "list_shown_to_user") {
-        if (/not important|unimportant|which of these/i.test(question) && names.includes("share_listed_emails")) tool = call("share_listed_emails", {});
+        if (/not important|unimportant|which of these/i.test(question) && names.includes("read_listed_emails")) tool = call("read_listed_emails", {});
         else text = "Here is your list.";
       } else if (result.listed_emails) {
         text = "These look unimportant: [3], [5] and [62]. I can mark them as read if you like.";
@@ -202,12 +206,13 @@
       if (/parallel test/i.test(question) && names.includes("list_new_mail")) {
         tool = call("list_new_mail", { unread: true });
         second = call("search_mail", { query: "invoice" });
+      } else if (/long answer test/i.test(question)) {
+        text = "word ".repeat(600);
       } else if (/^remember that /i.test(question) && names.includes("remember")) {
         tool = call("remember", { note: question.replace(/^remember that /i, "") });
       } else if (/not important|unimportant|which of these/i.test(question) && !/mark/i.test(question)) {
         if (!hasList && names.includes("list_new_mail")) tool = call("list_new_mail", { unread: true });
-        else if (hasList && names.includes("share_listed_emails")) tool = call("share_listed_emails", {});
-        else if (hasList && record.hasListContext) text = "These look unimportant: [3], [5] and [62].";
+        else if (hasList && names.includes("read_listed_emails")) tool = call("read_listed_emails", {});
       } else if (/mark/i.test(question) && names.includes("mark_listed_mail")) {
         if (/narrate/i.test(question)) preface = "I will mark those three emails as read.";
         tool = /\ball\b/i.test(question) ? call("mark_listed_mail", { all: true, read: true }) : call("mark_listed_mail", { numbers: [3, 5, 62], read: true });
