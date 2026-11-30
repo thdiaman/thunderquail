@@ -9,6 +9,8 @@
   const texts = nodes => [...nodes].map(node => node.textContent.trim());
   const actions = () => texts($("#quick-actions").querySelectorAll("button"));
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  // Really on screen: not just without the hidden attribute, but laid out and not covered by a hidden ancestor.
+  const visible = element => Boolean(element) && !element.hidden && element.getClientRects().length > 0 && getComputedStyle(element).visibility !== "hidden";
   const button = label => [...document.querySelectorAll("button")].find(item => item.textContent.trim().startsWith(label));
 
   async function waitFor(fn, label, timeout = 25000) {
@@ -92,7 +94,7 @@
     async search() {
       await waitFor(() => indexLabel() === "Index: ready", "index ready");
       ask("Find the email about the invoice");
-      await waitFor(() => !$("#confirm-sharing").hidden, "sharing review");
+      await waitFor(() => visible($("#confirm-sharing")), "sharing review");
       const preview = $("#sharing-preview").textContent;
       check("index result is offered", preview.includes("Invoice for the garden project"), preview.slice(0, 160));
       check("new mail the index lacks is offered", preview.includes("Invoice reminder: second notice"), preview.slice(0, 400));
@@ -124,7 +126,7 @@
       await waitFor(() => indexLabel() === "Index: offline", `offline label (now ${indexLabel()})`);
       check("explains the fallback", /Thunderbird directly/.test($("#index-detail").textContent), $("#index-detail").textContent);
       ask("Find the email about the invoice");
-      await waitFor(() => !$("#confirm-sharing").hidden, "sharing review");
+      await waitFor(() => visible($("#confirm-sharing")), "sharing review");
       const preview = $("#sharing-preview").textContent;
       check("Thunderbird search finds both", preview.includes("Invoice for the garden project") && preview.includes("Invoice reminder"), preview.slice(0, 300));
       $("#allow-sharing").click();
@@ -212,7 +214,7 @@
       await waitFor(() => indexLabel() === "Index: ready", "index ready");
       check("chip shows the level", $("#debug-chip").textContent === "Debug: metadata", $("#debug-chip").textContent);
       ask("Find the email about the invoice");
-      await waitFor(() => !$("#confirm-sharing").hidden, "sharing review");
+      await waitFor(() => visible($("#confirm-sharing")), "sharing review");
       $("#allow-sharing").click();
       await waitFor(() => document.body.textContent.includes("Found it"), "answer");
       await sleep(1200);
@@ -239,7 +241,7 @@
       await waitFor(() => indexLabel() === "Index: ready", "index ready");
       check("chip shows the level", $("#debug-chip").textContent === "Debug: content", $("#debug-chip").textContent);
       ask("Find the email about the invoice");
-      await waitFor(() => !$("#confirm-sharing").hidden, "sharing review");
+      await waitFor(() => visible($("#confirm-sharing")), "sharing review");
       $("#allow-sharing").click();
       await waitFor(() => document.body.textContent.includes("Found it"), "answer");
       await sleep(1200);
@@ -300,7 +302,7 @@
       button("What's new?").click();
       await waitFor(() => $(".mail-list"), "card");
       ask("Which of these emails seem not important?");
-      await waitFor(() => !$("#confirm-sharing").hidden, "approval to share the list");
+      await waitFor(() => visible($("#confirm-sharing")), "approval to share the list");
       check("asks before sharing the list", $("#sharing-title").textContent === "Share the email list?", $("#sharing-title").textContent);
       const preview = $("#sharing-preview").textContent;
       check("preview is the whole list, numbered as on screen", preview.split("\n").length === 62 && preview.includes("[62] ") && preview.includes("[1] "), preview.split("\n").length);
@@ -316,7 +318,7 @@
       check("a citation opens exactly the email shown at that number", window.__opened.at(-1).messageId === expected.id, `${rowSubject} -> ${JSON.stringify(window.__opened.at(-1))}`);
 
       ask("Mark the unimportant ones as read");
-      await waitFor(() => !$("#confirm-mailbox").hidden, "confirmation");
+      await waitFor(() => visible($("#confirm-mailbox")), "confirmation");
       const description = $("#mailbox-description").textContent;
       const lines = description.split("\n");
       check("names exactly the three emails", lines[0] === "Mark 3 emails as read:" && lines.length === 4 && lines[1].startsWith("• [3] ") && lines[3].startsWith("• [62] "), description);
@@ -330,7 +332,7 @@
       check("the rows on screen are read now", [3, 5, 62].every(n => !$(`.mail-row[data-n='${n}']`).classList.contains("is-unread")) && $(".mail-row[data-n='4']").classList.contains("is-unread"));
 
       ask("Mark them all as read");
-      await waitFor(() => !$("#confirm-mailbox").hidden && $("#mailbox-description").textContent.startsWith("Mark 59"), "second confirmation");
+      await waitFor(() => visible($("#confirm-mailbox")) && $("#mailbox-description").textContent.startsWith("Mark 59"), "second confirmation");
       check("lists the 59 that are still unread, not the 3 already done", $("#mailbox-description").textContent.split("\n").length === 60, $("#mailbox-description").textContent.split("\n").length);
       check("the description box scrolls", getComputedStyle($("#mailbox-description")).overflowY === "auto");
       $("#apply-action").click();
@@ -341,7 +343,7 @@
     async listunseen() {
       await waitFor(() => indexLabel() === "Index: ready", "index ready");
       ask("Which of these emails seem not important?");
-      await waitFor(() => !$("#confirm-sharing").hidden, "approval to share the list");
+      await waitFor(() => visible($("#confirm-sharing")), "approval to share the list");
       check("the list was built for the question", !!$(".mail-list") && $(".mail-list").children.length === 62);
       $("#allow-sharing").click();
       await waitFor(() => document.body.textContent.includes("These look unimportant"), "answer");
@@ -355,11 +357,11 @@
       button("What's new?").click();
       await waitFor(() => $(".mail-list"), "card");
       ask("Which of these emails seem not important?");
-      await waitFor(() => !$("#confirm-sharing").hidden, "approval");
+      await waitFor(() => visible($("#confirm-sharing")), "approval");
       $("#skip-sharing").click();
       await waitFor(() => document.body.textContent.includes("I will not read the list"), "answer");
       ask("Which of these emails seem not important?");
-      await waitFor(() => !$("#confirm-sharing").hidden, "asked again, because nothing was shared");
+      await waitFor(() => visible($("#confirm-sharing")), "asked again, because nothing was shared");
       check("asks again instead of assuming", true);
       $("#skip-sharing").click();
     },
@@ -369,7 +371,7 @@
       button("What's new?").click();
       await waitFor(() => $(".mail-list"), "card");
       ask("Mark the unimportant ones as read");
-      await waitFor(() => !$("#confirm-mailbox").hidden, "confirmation");
+      await waitFor(() => visible($("#confirm-mailbox")), "confirmation");
       $("#cancel-action").click();
       await waitFor(() => document.body.textContent.includes("Mailbox action canceled."), "canceled");
       check("nothing changed", window.__updated.length === 0 && $(".mail-row[data-n='3']").classList.contains("is-unread"));
@@ -457,13 +459,13 @@
       check("the animated dots are there", $("#activity .activity-dots").children.length === 3);
       check("the page is marked as working", document.body.classList.contains("working"));
       check("the Stop button is shown", $("#send").getAttribute("aria-label") === "Stop");
-      check("the empty reply shows it is coming", getComputedStyle($(".assistant-turn .message-body"), "::before").content !== "none");
+      check("only one loading indicator: the empty reply bubble stays hidden", getComputedStyle($(".assistant-turn")).display === "none" && document.querySelectorAll(".activity-dots").length === 1);
       await waitFor(() => /^\d+ s$/.test($("#activity-time").textContent), "elapsed time appears");
       check("an elapsed time counts up", true, $("#activity-time").textContent);
       await waitFor(() => document.body.textContent.includes("Hello."), "answer", 30000);
       await waitFor(() => $("#activity").hidden, "activity bar goes away");
       check("it is gone when the answer is there", $("#activity").hidden && !document.body.classList.contains("working") && $("#activity-time").textContent !== undefined);
-      check("an idle empty bubble does not pulse", getComputedStyle($(".assistant-turn .message-body"), "::before").content === "none");
+      check("the reply bubble shows once it has text", getComputedStyle($(".assistant-turn")).display !== "none");
     },
 
     async activityshot() {
@@ -497,13 +499,127 @@
       button("What's new?").click();
       await waitFor(() => $(".mail-list"), "card");
       ask("Mark the unimportant ones as read");
-      await waitFor(() => !$("#confirm-mailbox").hidden, "confirmation");
+      await waitFor(() => visible($("#confirm-mailbox")), "confirmation");
       await sleep(600);
       check("the bar steps aside while a confirmation waits for you", $("#activity").hidden);
       $("#cancel-action").click();
       await waitFor(() => document.body.textContent.includes("Mailbox action canceled."), "canceled");
       await sleep(300);
       check("and nothing is left running", $("#activity").hidden && !document.body.classList.contains("working"));
+    },
+
+    async narration() {
+      await waitFor(() => actions().includes("What's new?"), "action row");
+      button("What's new?").click();
+      await waitFor(() => $(".mail-list"), "card");
+      ask("Mark the unimportant ones as read narrate");
+      await waitFor(() => visible($("#confirm-mailbox")), "confirmation");
+      const bubbles = () => [...document.querySelectorAll(".assistant-turn")].map(turn => turn.textContent.trim());
+      check("the model's message is shown with the proposed action", bubbles().some(text => text === "I will mark those three emails as read."), bubbles());
+      const message = [...document.querySelectorAll(".assistant-turn")].find(turn => turn.textContent.includes("I will mark"));
+      check("the confirmation comes after that message", !!(message.compareDocumentPosition($("#confirm-mailbox")) & Node.DOCUMENT_POSITION_FOLLOWING));
+      $("#cancel-action").click();
+      await waitFor(() => document.body.textContent.includes("Mailbox action canceled."), "canceled");
+      check("the message is still there after the outcome, which has its own bubble", bubbles().includes("I will mark those three emails as read.") && bubbles().some(text => text.startsWith("Mailbox action canceled.")), bubbles());
+    },
+
+    async narrationshot() {
+      // Leaves the confirmation open, so that a screenshot shows the message and the confirmation together.
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      window.__selected = window.__data.messages[0];
+      window.__fire("mailSelection", { windowId: 1 });
+      await waitFor(() => $("#context-subject").textContent.startsWith("Reading:"), "attached");
+      ask("move this to Archive please");
+      await waitFor(() => visible($("#confirm-mailbox")), "confirmation");
+      check("the confirmation is on screen", visible($("#confirm-mailbox")));
+    },
+
+    async narrationmove() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      window.__selected = window.__data.messages[0];
+      window.__fire("mailSelection", { windowId: 1 });
+      await waitFor(() => $("#context-subject").textContent.startsWith("Reading:"), "attached");
+      ask("move this to Archive please");
+      await waitFor(() => visible($("#confirm-mailbox")), "confirmation");
+      const bubbles = () => [...document.querySelectorAll(".assistant-turn")].map(turn => turn.textContent.trim());
+      check("the model's message is shown with a folder proposal too", bubbles().includes("I will move the selected email to Archive."), bubbles());
+      check("the proposal names the email and the folder", /Move 1 message/.test($("#mailbox-description").textContent), $("#mailbox-description").textContent);
+      $("#cancel-action").click();
+      await waitFor(() => bubbles().some(text => text.startsWith("Mailbox action canceled.")), "canceled");
+      check("both are on screen afterwards", bubbles().includes("I will move the selected email to Archive."), bubbles());
+    },
+
+    async memory() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      const stored = async () => (await browser.storage.local.get({ assistant_memory: "" })).assistant_memory;
+      ask("Remember that newsletters from News are not important");
+      await waitFor(() => visible($("#confirm-memory")), "the note is shown for approval");
+      check("the note is offered, and the user can edit it", $("#memory-note").value === "newsletters from News are not important" && !$("#memory-note").readOnly, $("#memory-note").value);
+      check("it says where the note goes and who sees it", /Settings > Assistant > Memory/.test($("#memory-destination").textContent) && /mock-llm/.test($("#memory-destination").textContent), $("#memory-destination").textContent);
+      check("nothing is saved before approval", (await stored()) === "");
+      $("#memory-note").value += " (checked monthly)";
+      $("#save-memory").click();
+      await waitFor(() => document.body.textContent.includes("Noted, I will remember that."), "reply");
+      check("the edited note is saved", (await stored()) === "newsletters from News are not important (checked monthly)", await stored());
+      check("the panel is closed afterwards", !visible($("#confirm-memory")));
+
+      ask("hello again");
+      await waitFor(() => document.body.textContent.includes("Hello."), "next answer");
+      const call = window.__llmCalls.filter(item => item.system.startsWith("You are a Thunderbird assistant")).at(-1);
+      check("the next message carries the memory", call.systemText.includes("newsletters from News are not important (checked monthly)") && call.systemText.includes("Notes the user keeps for you"));
+      check("the model is told notes never allow changes without confirmation", call.systemText.includes("never allow changing mail without the user's confirmation"));
+
+      ask("Remember that newsletters from News are NOT important (checked monthly)");
+      await waitFor(() => document.body.textContent.includes("I already knew that."), "duplicate answer");
+      check("a note that is already there is not asked about again", !visible($("#confirm-memory")) && (await stored()).split("\n").length === 1);
+    },
+
+    async memorydecline() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      ask("Remember that I never want to see this");
+      await waitFor(() => visible($("#confirm-memory")), "approval");
+      $("#skip-memory").click();
+      await waitFor(() => document.body.textContent.includes("Okay, I will not remember it."), "reply");
+      check("declining saves nothing", (await browser.storage.local.get({ assistant_memory: "" })).assistant_memory === "");
+      ask("hello");
+      await waitFor(() => document.body.textContent.includes("Hello."), "next answer");
+      const call = window.__llmCalls.filter(item => item.system.startsWith("You are a Thunderbird assistant")).at(-1);
+      check("and the next message has no notes", !call.systemText.includes("Notes the user keeps for you"));
+      check("but still explains how a note can be proposed", call.systemText.includes("Call remember"));
+    },
+
+    async memoryfull() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      ask("Remember that this note does not fit");
+      await waitFor(() => visible($("#confirm-memory")), "approval");
+      $("#save-memory").click();
+      await waitFor(() => document.body.textContent.includes("Your memory is full."), "reply");
+      const kept = (await browser.storage.local.get({ assistant_memory: "" })).assistant_memory;
+      check("a full memory is left alone", kept.length === 1990 && /^y+$/.test(kept), kept.length);
+      const tool = window.__llmCalls.find(call => call.role === "tool");
+      check("the model is told to explain how to make room", /Settings > Assistant > Memory/.test(tool?.last ?? ""), tool?.last);
+    },
+
+    async settingsmemory() {
+      await waitFor(() => !$("#fields").disabled, "settings loaded");
+      check("the first tab is called Assistant", $("#model-tab").textContent.trim() === "Assistant", $("#model-tab").textContent);
+      check("the memory box is on that tab", $("#model-panel").contains($("#assistant_memory")) && $("#assistant_memory").maxLength === 2000);
+      check("it shows the saved notes", $("#assistant_memory").value === "First note.\nSecond note.", JSON.stringify($("#assistant_memory").value));
+      check("it explains where the notes go and that nothing changes by itself", /chat provider/.test($("#memory-hint").textContent) && /confirmed first/.test($("#memory-hint").textContent));
+      $("#assistant_memory").value = "Only this.";
+      $("#settings button[type=submit]").click();
+      await waitFor(() => $("#status").textContent === "Settings saved.", "saved");
+      check("Save settings stores the edited notes", (await browser.storage.local.get({ assistant_memory: "" })).assistant_memory === "Only this.");
+    },
+
+    async parallel() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      ask("parallel test please");
+      await waitFor(() => document.body.textContent.includes("Found it"), "answer", 30000);
+      check("no error when the model asks for two tools at once", $(".reply-result").textContent === "", $(".reply-result").textContent);
+      check("the first tool ran", !!$(".mail-list") && $(".mail-list").children.length === 62);
+      const last = window.__llmCalls.filter(call => call.system.startsWith("You are a Thunderbird assistant")).at(-1);
+      check("every tool call it made got an answer", last.assistantCallIds.length === 2 && last.assistantCallIds.every(id => last.toolIds.includes(id)), JSON.stringify([last.assistantCallIds, last.toolIds]));
     },
 
     async notsetup() {

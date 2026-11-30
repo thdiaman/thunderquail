@@ -58,7 +58,7 @@
   const stored = {
     base_url: "http://mock-llm/v1", chat_model: "mock", api_key: "",
     indexer_url: configured ? `http://127.0.0.1:${port}` : "", indexer_token: configured ? "t".repeat(43) : "",
-    indexer_timeout: "5", indexer_scope: "all", auto_attach_email: true, debug_log: params.get("debug") ?? "off"
+    indexer_timeout: "5", indexer_scope: "all", auto_attach_email: true, assistant_memory: params.get("memory") ?? "", debug_log: params.get("debug") ?? "off"
   };
   const accounts = data.accounts.map(account => ({ ...account, rootFolder: { id: `root-${account.id}`, accountId: account.id, isRoot: true, path: "/" } }));
 
@@ -147,7 +147,9 @@
       system: system.slice(0, 60), role: last.role, tools: names, roles: messages.map(item => item.role),
       last: typeof last.content === "string" ? last.content.slice(0, 4000) : "",
       hasListContext: messages.some(item => item.role === "user" && typeof item.content === "string" && item.content.includes('"listed_emails"')),
-      systemText: system
+      systemText: system,
+      assistantCallIds: (messages.findLast(item => item.role === "assistant" && item.tool_calls)?.tool_calls ?? []).map(item => item.id),
+      toolIds: messages.filter(item => item.role === "tool").map(item => item.tool_call_id)
     };
     let payload;
     try { payload = JSON.parse(last.content); } catch { payload = null; }
@@ -161,7 +163,12 @@
     const delay = /hang test/i.test(question) ? 600000 : /slow test/i.test(question) ? 4200 : digestCall ? 300 : 0;
     let text = "Hello.";
     let tool;
-    if (system.startsWith("Summarize each supplied email")) {
+    let preface = "";
+    let second;
+    if (system.startsWith("Propose at most one mailbox action")) {
+      preface = "I will move the selected email to Archive.";
+      tool = call("move_selected_messages", { folder: "F2" });
+    } else if (system.startsWith("Summarize each supplied email")) {
       record.refs = payload.excerpts.map(item => item.reference);
       text = payload.excerpts.map(item => `- [${item.reference}] ${item.subject}`).join("\n");
     } else if (system.startsWith("Combine the partial summaries")) {
@@ -179,21 +186,37 @@
         text = "These look unimportant: [3], [5] and [62]. I can mark them as read if you like.";
       } else if (result.status === "sharing_declined") {
         text = "Understood, I will not read the list.";
+      } else if (result.status === "saved") {
+        text = "Noted, I will remember that.";
+      } else if (result.status === "declined") {
+        text = "Okay, I will not remember it.";
+      } else if (result.status === "already_remembered") {
+        text = "I already knew that.";
+      } else if (result.status === "memory_full") {
+        text = "Your memory is full.";
       } else {
         text = "Found it: see [Mail 1].";
       }
     } else {
       const hasList = system.includes("numbered list of");
-      if (/not important|unimportant|which of these/i.test(question) && !/mark/i.test(question)) {
+      if (/parallel test/i.test(question) && names.includes("list_new_mail")) {
+        tool = call("list_new_mail", { unread: true });
+        second = call("search_mail", { query: "invoice" });
+      } else if (/^remember that /i.test(question) && names.includes("remember")) {
+        tool = call("remember", { note: question.replace(/^remember that /i, "") });
+      } else if (/not important|unimportant|which of these/i.test(question) && !/mark/i.test(question)) {
         if (!hasList && names.includes("list_new_mail")) tool = call("list_new_mail", { unread: true });
         else if (hasList && names.includes("share_listed_emails")) tool = call("share_listed_emails", {});
         else if (hasList && record.hasListContext) text = "These look unimportant: [3], [5] and [62].";
       } else if (/mark/i.test(question) && names.includes("mark_listed_mail")) {
+        if (/narrate/i.test(question)) preface = "I will mark those three emails as read.";
         tool = /\ball\b/i.test(question) ? call("mark_listed_mail", { all: true, read: true }) : call("mark_listed_mail", { numbers: [3, 5, 62], read: true });
       } else if (/mark/i.test(question)) {
         text = "I cannot mark mail without a list on screen.";
       } else if (/format test/i.test(question)) {
         text = "## Summary\n\nThis is **bold** and a [link](https://example.com).\n\n- first point\n- second point\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
+      } else if (/move this to archive/i.test(question) && names.includes("propose_mailbox_action")) {
+        tool = call("propose_mailbox_action", {});
       } else if (/invoice/i.test(question) && names.includes("search_mail")) {
         tool = call("search_mail", { query: "invoice" });
       } else if (/what'?s new|unread/i.test(question) && names.includes("list_new_mail")) {
@@ -202,7 +225,9 @@
     }
     window.__llmCalls.push(record);
     if (tool) {
-      return sse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: `call${window.__llmCalls.length}`, type: "function", function: tool }] } }] },
+      const id = `call${window.__llmCalls.length}`;
+      return sse([...(preface ? [{ choices: [{ delta: { content: preface } }] }] : []), { choices: [{ delta: { tool_calls: [{ index: 0, id, type: "function", function: tool }] } }] },
+        ...(second ? [{ choices: [{ delta: { tool_calls: [{ index: 1, id: `${id}b`, type: "function", function: second }] } }] }] : []),
         { choices: [{ delta: {}, finish_reason: "tool_calls" }] }, "[DONE]"], delay);
     }
     return sse([{ choices: [{ delta: { content: text } }] }, { choices: [{ delta: {}, finish_reason: "stop" }] }, "[DONE]"], delay);

@@ -27,7 +27,8 @@ SCENARIOS = {
     "copy": "cport=49998", "debugoff": "cport=49998", "debugmeta": "cport=49998&debug=metadata",
     "debugcontent": "cport=49998&debug=content", "debuglive": "cport=49998", "settingsdebug": "cport=49998",
     "listflow": "cport=49998", "listunseen": "cport=49998", "declined": "cport=49998", "markcancel": "cport=49998",
-    "marknolist": "cport=49998", "markdown": "cport=49998", "rapid": "cport=49998", "activity": "cport=49998", "activityprogress": "cport=49998", "activityshot": "cport=49998", "activityconfirm": "cport=49998", "exclude": "cport=49998",
+    "marknolist": "cport=49998", "markdown": "cport=49998", "rapid": "cport=49998", "activity": "cport=49998", "activityprogress": "cport=49998", "narration": "cport=49998", "memory": "cport=49998", "parallel": "cport=49998", "memorydecline": "cport=49998",
+    "memoryfull": "cport=49998&memory=" + "y" * 1990, "settingsmemory": "cport=49998&memory=First%20note.%0ASecond%20note.", "narrationshot": "cport=49998", "narrationmove": "cport=49998", "activityshot": "cport=49998", "activityconfirm": "cport=49998", "exclude": "cport=49998",
     "composeEmpty": "page=compose&tabtype=messageCompose", "composeSelection": "page=compose&tabtype=messageCompose&sel=1",
 }
 wanted = sys.argv[1:] or list(SCENARIOS)
