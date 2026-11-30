@@ -17,7 +17,10 @@ import { INBOX_EXCERPT_LENGTH, mailExcerpts, relatedMail, searchMail, similarMai
 import { NEW_MAIL_BATCH, collectNewMail, daysAgo, describeNewMail, parseSince, summarizeInBatches } from "./new-mail.mjs";
 import { EXAMPLE_PROMPTS, PROMPTS, chatActions } from "./quick-actions.mjs";
 import { renderMarkdown } from "./markdown.mjs";
-import { excludeEmails, exclusionChanged, isEmailExcluded, loadExcludedEmails, mailIdentity, redactCredentials } from "./privacy.mjs";
+import { noteUserActivity, politeMap, politeYield } from "./polite.mjs";
+import {
+  excludeEmails, exclusionChanged, isEmailExcluded, loadExcludedEmails, mailIdentity, redactCredentials, removeExcludedEmail
+} from "./privacy.mjs";
 import { EMAIL_AUTHORSHIP_RULES, emailWritingPrompt, writingPrompt } from "./writing-prompt.mjs";
 
 const form = document.querySelector("#chat-form");
@@ -38,6 +41,10 @@ const removeAttachment = document.querySelector("#remove-attachment");
 const excludeAttachment = document.querySelector("#exclude-attachment");
 const newChat = document.querySelector("#new-chat");
 const send = document.querySelector("#send");
+const activity = document.querySelector("#activity");
+const activityText = document.querySelector("#activity-text");
+const activityTime = document.querySelector("#activity-time");
+const activityProgress = document.querySelector("#activity-progress");
 const indexStatusButton = document.querySelector("#index-status");
 const indexDot = document.querySelector("#index-dot");
 const indexLabel = document.querySelector("#index-label");
@@ -102,6 +109,8 @@ const newMailTool = {
 const REPLY_PROMPT = PROMPTS.reply;
 const DRAFT_TIMEOUT_MS = 90_000;
 const MAX_TOOL_ROUNDS = 4;
+const SELECTION_SETTLE_MS = 250;
+const PAINT_INTERVAL_MS = 120;
 const replyTool = {
   type: "function",
   function: {
@@ -137,6 +146,7 @@ let companion;
 let settingsDirty = false;
 let settingsGeneration = 0;
 let followedEmail;
+let followedExcluded = false;
 let selectionGeneration = 0;
 let pinnedEmail;
 let attachmentRequest;
@@ -159,31 +169,61 @@ async function activeMailTab() {
 async function refreshFollowedEmail() {
   const generation = ++selectionGeneration;
   let current;
+  let excluded = false;
   try {
     current = await selectedEmail(await activeMailTab());
+    const identity = current && mailIdentity(current.headerMessageId);
+    excluded = Boolean(identity) && await isEmailExcluded(identity);
   } catch {
     // A tab can close or switch before Thunderbird returns its selection.
     current = null;
   }
   if (generation === selectionGeneration) {
     followedEmail = current;
+    followedExcluded = Boolean(current) && excluded;
     followSelection();
     updateComposer();
   }
 }
 
+// Clicking through emails changes the selection many times. Wait for it to settle before reading anything, and let the
+// assistant's own work give way to the user's clicks meanwhile (see polite.mjs).
+let selectionTimer;
+function scheduleFollowedRefresh() {
+  noteUserActivity();
+  clearTimeout(selectionTimer);
+  selectionTimer = setTimeout(refreshFollowedEmail, SELECTION_SETTLE_MS);
+}
+
 browser.tabs.onActivated.addListener(info => {
   if (info.windowId === windowId) {
-    refreshFollowedEmail();
+    scheduleFollowedRefresh();
   }
 });
 const onMailSelection = tab => {
   if (tab?.windowId === windowId) {
-    refreshFollowedEmail();
+    scheduleFollowedRefresh();
   }
 };
 browser.mailTabs.onSelectedMessagesChanged.addListener(onMailSelection);
 browser.messageDisplay.onMessagesDisplayed.addListener(onMailSelection);
+
+// The email "Never share" applies to: the attached one, or else the selected one.
+function exclusionTarget() {
+  if (pinnedEmail) return { identity: pinnedEmail.identity, subject: pinnedEmail.subject, excluded: false };
+  const identity = followedEmail && mailIdentity(followedEmail.headerMessageId);
+  return identity ? { identity, subject: followedEmail.subject || "", excluded: followedExcluded } : null;
+}
+
+async function refreshExclusionState() {
+  const email = followedEmail;
+  const identity = email && mailIdentity(email.headerMessageId);
+  const excluded = Boolean(identity) && await isEmailExcluded(identity).catch(() => false);
+  if (followedEmail !== email) return;
+  followedExcluded = excluded;
+  if (!excluded) followSelection();
+  updateComposer();
+}
 
 function renderDebugChip(level) {
   debugChip.textContent = level === "off" ? "" : `Debug: ${level}`;
@@ -366,6 +406,7 @@ indexRescan.addEventListener("click", async () => {
 function confirm(panel, cancel, apply, reply, signal) {
   signal.throwIfAborted();
   panel.hidden = false;
+  updateActivity();
   reply.after(panel);
   cancel.focus({ preventScroll: true });
   panel.scrollIntoView({ block: "nearest" });
@@ -373,6 +414,7 @@ function confirm(panel, cancel, apply, reply, signal) {
   return new Promise(resolve => {
     const finish = approved => {
       panel.hidden = true;
+      updateActivity();
       cancel.onclick = apply.onclick = null;
       signal.removeEventListener("abort", abort);
       resolve(approved);
@@ -668,20 +710,29 @@ async function proposeMailboxAction(question, reply, signal) {
 
 function showAttachment() {
   const busy = Boolean(request || attachmentRequest);
-  const unsynced = Boolean(followedEmail) && followedEmail.id !== pinnedEmail?.message.id;
+  const target = exclusionTarget();
+  const blocked = !pinnedEmail && followedExcluded;
+  const unsynced = Boolean(followedEmail) && !followedExcluded && followedEmail.id !== pinnedEmail?.message.id;
   syncEmail.disabled = busy || !endpoint || !unsynced;
   syncEmail.title = unsynced ? `Use the selected email · ${followedEmail.subject || "(no subject)"}` : "Use the selected email";
   attachment.toggleAttribute("data-empty", !pinnedEmail);
   contextSubject.textContent = pinnedEmail ? `Reading: ${pinnedEmail.subject}`
-    : followedEmail ? `Selected, not shared: ${followedEmail.subject || "(no subject)"}` : "No email selected";
+    : blocked ? `Never shared: ${followedEmail.subject || "(no subject)"}`
+      : followedEmail ? `Selected, not shared: ${followedEmail.subject || "(no subject)"}` : "No email selected";
   contextSubject.title = contextSubject.textContent;
   contextDestination.textContent = pinnedEmail
     ? `Shared with ${pinnedEmail.destination}${pinnedEmail.scope === "thread" ? ` · ${pinnedEmail.parts.length}/${pinnedEmail.total} messages` : ""}${pinnedEmail.masked ? " · Credentials masked" : ""}`
-    : followedEmail ? "Use the sync button to include it in your questions." : "Select an email in Thunderbird to ask about it.";
+    : blocked ? "You chose never to share this email. Use the shield button to allow it again."
+      : followedEmail ? "Use the sync button to include it in your questions." : "Select an email in Thunderbird to ask about it.";
   const text = pinnedEmail?.viewerName ? `Your name: ${pinnedEmail.viewerName}\n\n${pinnedEmail.text}` : pinnedEmail?.text ?? "";
   if (attachmentText.textContent !== text) attachmentText.textContent = text;
   previewAttachment.disabled = !pinnedEmail;
-  removeAttachment.disabled = excludeAttachment.disabled = busy || !pinnedEmail;
+  removeAttachment.disabled = busy || !pinnedEmail;
+  excludeAttachment.disabled = busy || !target;
+  excludeAttachment.setAttribute("aria-pressed", String(Boolean(target?.excluded)));
+  const label = target?.excluded ? "Allow sharing this email again" : "Never share this email";
+  excludeAttachment.title = label;
+  excludeAttachment.setAttribute("aria-label", label);
   attachmentScope.value = pinnedEmail?.scope ?? "email";
   attachmentScope.disabled = busy || !pinnedEmail;
 }
@@ -762,20 +813,26 @@ async function readAttachment(message, scope, identity, signal) {
   if (scope === "email") return { subject: selected.subject, parts: [{ identity, text: selected.text }], total: 1 };
   const { ids, total } = await browser.quailOverlay.getThread(message.id);
   const excluded = await loadExcludedEmails();
-  const messages = await Promise.allSettled(ids.filter(id => id !== message.id).map(async id => {
-    signal.throwIfAborted();
-    const header = await browser.messages.get(id);
-    const key = mailIdentity(header.headerMessageId);
-    if (!key || excluded.has(key) || key === identity) return null;
-    const content = await readSelectedBody(header, signal);
-    const clean = redactCredentials(content.text, [settings.api_key, settings.indexer_token]);
-    return { identity: key, text: clean.text.slice(0, 2000), masked: clean.types.length > 0,
-      date: new Date(header.date).getTime() };
-  }));
+  // Thread messages are read a few at a time, which keeps Thunderbird responsive while the user clicks around.
+  const messages = await politeMap(ids.filter(id => id !== message.id), 3, async id => {
+    try {
+      signal.throwIfAborted();
+      const header = await browser.messages.get(id);
+      const key = mailIdentity(header.headerMessageId);
+      if (!key || excluded.has(key) || key === identity) return null;
+      const content = await readSelectedBody(header, signal);
+      const clean = redactCredentials(content.text, [settings.api_key, settings.indexer_token]);
+      return { identity: key, text: clean.text.slice(0, 2000), masked: clean.types.length > 0,
+        date: new Date(header.date).getTime() };
+    } catch {
+      signal.throwIfAborted();
+      return null;
+    }
+  }, signal);
   signal.throwIfAborted();
   const others = new Map();
-  for (const result of messages) {
-    if (result.status === "fulfilled" && result.value) others.set(result.value.identity, result.value);
+  for (const value of messages) {
+    if (value) others.set(value.identity, value);
   }
   const latestExclusions = await loadExcludedEmails();
   const parts = [...others.values()].filter(part => !latestExclusions.has(part.identity));
@@ -839,6 +896,11 @@ function followSelection() {
     autoTarget = undefined;
     status.textContent = "";
   }
+  if (followedExcluded) {
+    // An email the user chose never to share is not attached, and the context line says so.
+    if (pinnedEmail) clearAttachment();
+    return;
+  }
   if (pinnedEmail?.message.id === followedEmail?.id) return;
   clearAttachment();
   if (followedEmail) attachContext(followedEmail, "email", true);
@@ -856,29 +918,37 @@ removeAttachment.addEventListener("click", () => {
   prompt.focus();
 });
 
-excludeAttachment.addEventListener("change", async () => {
-  if (!excludeAttachment.checked || !pinnedEmail || request || attachmentRequest) return;
-  const email = pinnedEmail;
+// One button, both ways: "Never share this email" and, when it is already excluded, "Allow sharing this email again".
+excludeAttachment.addEventListener("click", async () => {
+  const target = exclusionTarget();
+  if (!target || request || attachmentRequest) return;
   const operation = new AbortController();
   attachmentRequest = operation;
   updateComposer();
+  let restored = false;
   try {
-    await excludeEmails([email]);
-    autoFollow = false;
-    if (pinnedEmail === email) clearAttachment();
-    if (!operation.signal.aborted) {
-      status.textContent = "Email excluded from sharing.";
-      prompt.focus();
+    if (target.excluded) {
+      await removeExcludedEmail(target.identity);
+      followedExcluded = false;
+      restored = true;
+      flashStatus("This email can be shared again.");
+    } else {
+      await excludeEmails([{ identity: target.identity, subject: target.subject }]);
+      if (followedEmail && mailIdentity(followedEmail.headerMessageId) === target.identity) followedExcluded = true;
+      autoFollow = false;
+      if (pinnedEmail?.identity === target.identity) clearAttachment();
+      flashStatus("This email will never be shared.");
     }
+    debugLog("privacy", "exclusion", { restored });
   } catch {
-    if (!operation.signal.aborted) status.textContent = "Could not save the email exclusion.";
+    if (!operation.signal.aborted) flashStatus("Could not save the change.");
   } finally {
-    excludeAttachment.checked = false;
     if (attachmentRequest === operation) {
       attachmentRequest = undefined;
       updateComposer();
     }
   }
+  if (restored && followedEmail) attachContext(followedEmail);
 });
 
 newChat.addEventListener("click", () => {
@@ -1199,6 +1269,7 @@ async function summarizeNewMail(card, options, found) {
       ], request.signal, stream ? paint : () => {}),
       onProgress: ({ phase, done, total }) => {
         debugLog("new-mail", "digest-progress", { phase, done, total, ms: elapsedDigest() });
+        setActivityProgress(phase === "combining" ? 0.92 : phase === "writing" ? 0.97 : (done / total) * 0.9);
         status.textContent = `${labels[phase]}${total > 1 ? ` (${Math.min(done + 1, total)} of ${total})` : ""}…`;
       }
     });
@@ -1277,6 +1348,54 @@ function renderQuickActions() {
   quickActions.replaceChildren(...actions.map(action => chip(action.label, () => runQuickAction(action))));
 }
 
+// The activity bar shows that the assistant is working, which step it is on, and for how long. It appears only after
+// 350 ms, so quick work such as reading a clicked email does not make it flash, and it stays out of the way while a
+// confirmation waits for the user.
+let activityStarted = 0;
+let activityShowTimer;
+let activityTick;
+
+const isWorking = () => Boolean(request || attachmentRequest || applyingAction) && confirmSharing.hidden && confirmMailbox.hidden;
+
+function renderActivity() {
+  activityText.textContent = status.textContent || "Working…";
+  const seconds = Math.floor((Date.now() - activityStarted) / 1000);
+  activityTime.textContent = seconds >= 3 ? `${seconds} s` : "";
+}
+
+function setActivityProgress(fraction) {
+  activityProgress.hidden = false;
+  activityProgress.value = Math.min(1, Math.max(0, fraction));
+}
+
+function updateActivity() {
+  if (!isWorking()) {
+    clearTimeout(activityShowTimer);
+    clearInterval(activityTick);
+    activityShowTimer = activityTick = undefined;
+    activityStarted = 0;
+    activity.hidden = true;
+    activityProgress.hidden = true;
+    activityProgress.removeAttribute("value");
+    document.body.classList.remove("working");
+    return;
+  }
+  activityStarted ||= Date.now();
+  if (!activity.hidden || activityShowTimer) return;
+  activityShowTimer = setTimeout(() => {
+    activityShowTimer = undefined;
+    if (!isWorking()) return;
+    activity.hidden = false;
+    document.body.classList.add("working");
+    renderActivity();
+    activityTick = setInterval(renderActivity, 1000);
+  }, 350);
+}
+
+new MutationObserver(() => {
+  if (!activity.hidden) renderActivity();
+}).observe(status, { childList: true, characterData: true, subtree: true });
+
 function updateComposer() {
   const running = Boolean(request);
   showAttachment();
@@ -1287,6 +1406,7 @@ function updateComposer() {
   send.textContent = running ? "■" : "↑";
   send.setAttribute("aria-label", running ? "Stop" : "Send");
   send.title = running ? "Stop" : "Send (Enter) · New line (Shift+Enter)";
+  updateActivity();
 }
 
 function resizePrompt() {
@@ -1437,19 +1557,18 @@ async function markListed(parameters, question, reply, signal) {
   updateComposer();
   let done = 0;
   const failed = [];
-  for (let start = 0; start < plan.targets.length; start += 8) {
-    await Promise.all(plan.targets.slice(start, start + 8).map(async ({ number, row }) => {
-      try {
-        await browser.messages.update(row.id, { read });
-        row.unread = !read;
-        list.list.setRead(number, read);
-        done++;
-      } catch {
-        failed.push(number);
-      }
-    }));
+  await politeMap(plan.targets, 3, async ({ number, row }) => {
+    try {
+      await browser.messages.update(row.id, { read });
+      row.unread = !read;
+      list.list.setRead(number, read);
+      done++;
+    } catch {
+      failed.push(number);
+    }
     status.textContent = `Marking emails… ${done} of ${plan.targets.length}`;
-  }
+    setActivityProgress(done / plan.targets.length);
+  }, signal);
   debugLog("mailbox", "applied", { action: read ? "mark_read" : "mark_unread", done, failed: failed.length });
   failed.sort((a, b) => a - b);
   finish(`Marked ${done} ${done === 1 ? "email" : "emails"} as ${read ? "read" : "unread"}.${
@@ -1509,11 +1628,11 @@ async function runQuestion(question, turn, mailContext) {
     const first = !streamedText;
     streamedText = text;
     if (first) paintReply();
-    else renderFrame ??= requestAnimationFrame(paintReply);
+    else renderFrame ??= setTimeout(paintReply, PAINT_INTERVAL_MS);
   };
   const finishStreaming = (showPending = true) => {
     if (renderFrame !== undefined) {
-      cancelAnimationFrame(renderFrame);
+      clearTimeout(renderFrame);
       renderFrame = undefined;
       if (showPending) paintReply();
     }
@@ -1907,6 +2026,9 @@ async function loadSettings() {
 
 browser.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
+  if (followedEmail && exclusionChanged(changes, mailIdentity(followedEmail.headerMessageId))) {
+    refreshExclusionState();
+  }
   if (pinnedEmail?.parts.some(part => exclusionChanged(changes, part.identity))) {
     allowedAttachment(pinnedEmail).catch(() => {});
   }

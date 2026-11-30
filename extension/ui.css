@@ -1070,25 +1070,9 @@ body.settings {
   pointer-events: none;
 }
 
-.attachment-exclusion {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 5px;
-  padding-top: 4px;
-  border-top: 1px solid color-mix(in srgb, CanvasText 13%, transparent);
-  color: color-mix(in srgb, CanvasText 74%, Canvas);
-  font-size: 12px;
-  font-weight: 400;
-}
-
-.attachment-exclusion input {
-  margin: 0;
-  accent-color: #16696c;
-}
-
-.attachment-exclusion:has(input:enabled) {
-  cursor: pointer;
+#exclude-attachment[aria-pressed="true"] {
+  background: color-mix(in srgb, #b3423a 20%, transparent);
+  color: light-dark(#a02f27, #ff9d96);
 }
 
 #context-subject {
@@ -1245,6 +1229,87 @@ body.settings {
   margin: 0;
   padding: 6px 9px;
   text-align: start;
+}
+
+.activity {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, #16696c 14%, Canvas);
+  font-size: 0.82rem;
+}
+
+.activity-dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.activity-dots i,
+.message-body:empty::before {
+  animation: quail-pulse 1.2s ease-in-out infinite;
+}
+
+.activity-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #16696c;
+}
+
+.activity-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.activity-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+#activity-text {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+#activity-time {
+  color: color-mix(in srgb, CanvasText 68%, Canvas);
+  font-variant-numeric: tabular-nums;
+}
+
+#activity-progress {
+  flex-basis: 100%;
+  width: 100%;
+  height: 4px;
+  accent-color: #16696c;
+}
+
+/* While the assistant works, a reply that has not started yet shows that it is coming. */
+.working .assistant-turn .message-body:empty::before {
+  content: "";
+  display: inline-block;
+  width: 1.6em;
+  height: 0.5em;
+  background: radial-gradient(circle, #16696c 38%, transparent 42%) 0 0 / 0.53em 0.5em repeat-x;
+}
+
+.working #status {
+  display: none;
+}
+
+@keyframes quail-pulse {
+  0%, 80%, 100% { opacity: 0.25; }
+  40% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-dots i,
+  .message-body:empty::before {
+    animation: none;
+    opacity: 0.7;
+  }
 }
 
 .mail-context[data-empty] {

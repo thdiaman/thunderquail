@@ -32,6 +32,9 @@
     <symbol id="chat-icon-compare" viewBox="0 0 24 24">
       <path d="M8 4v16M4 8l4-4 4 4M16 20V4M12 16l4 4 4-4"/>
     </symbol>
+    <symbol id="chat-icon-block" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8"/><path d="m6.5 6.5 11 11"/>
+    </symbol>
     <symbol id="chat-icon-check" viewBox="0 0 24 24">
       <path d="m5 12 5 5 9-10"/>
     </symbol>
@@ -90,6 +93,9 @@
             <button id="sync-email" class="chat-ghost icon-button" type="button" aria-label="Use the selected email" title="Use the selected email">
               <svg class="chat-icon" aria-hidden="true"><use href="#chat-icon-sync"/></svg>
             </button>
+            <button id="exclude-attachment" class="chat-ghost icon-button" type="button" aria-pressed="false" aria-label="Never share this email" title="Never share this email">
+              <svg class="chat-icon" aria-hidden="true"><use href="#chat-icon-block"/></svg>
+            </button>
             <button id="remove-attachment" class="chat-ghost icon-button" type="button" aria-label="Remove attachment" title="Remove attachment">
               <svg class="chat-icon" aria-hidden="true"><use href="#chat-icon-close"/></svg>
             </button>
@@ -98,11 +104,16 @@
         <div id="attachment-preview" hidden>
           <pre id="attachment-text" tabindex="0"></pre>
         </div>
-        <label class="attachment-exclusion"><input id="exclude-attachment" type="checkbox"> Never share this email</label>
       </div>
     </section>
     <div id="status" role="status">Loading settings…</div>
     <section id="transcript" aria-label="Conversation"></section>
+    <div id="activity" class="activity" role="status" aria-live="polite" hidden>
+      <span class="activity-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span id="activity-text"></span>
+      <span id="activity-time"></span>
+      <progress id="activity-progress" max="1" hidden></progress>
+    </div>
     <form id="chat-form">
       <div id="quick-actions" class="chat-chips" aria-label="Quick actions"></div>
       <div class="composer-line">
