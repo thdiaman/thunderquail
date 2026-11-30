@@ -1,5 +1,6 @@
 import { loadSearchScopes, searchIndexedMail } from "./companion-search.mjs";
 import { readEmailBody } from "./email-context.mjs";
+import { politeMap } from "./polite.mjs";
 import { loadExcludedEmails, mailIdentity } from "./privacy.mjs";
 import { sentStyleExcerpt } from "./sent-style.mjs";
 import {
@@ -11,6 +12,7 @@ export const MAIL_RESULT_LIMIT = 10;
 export const MAIL_SHARE_LIMIT = 4;
 export const INBOX_PAGE_SIZE = 20;
 export const INBOX_EXCERPT_LENGTH = 1200;
+const EXCERPT_CONCURRENCY = 3;
 
 function uniqueMail(rows, limit) {
   const seen = new Set();
@@ -123,8 +125,11 @@ export async function similarMail(companion, email, sentOnly, scope, signal) {
 
 export async function mailExcerpts(rows, signal, { inbox = false } = {}) {
   const excluded = await loadExcludedEmails();
-  const results = await Promise.allSettled(rows.filter(row => row.identity && !excluded.has(row.identity))
-    .slice(0, inbox ? INBOX_PAGE_SIZE : MAIL_SHARE_LIMIT).map(async (row, index) => {
+  const selected = rows.filter(row => row.identity && !excluded.has(row.identity))
+    .slice(0, inbox ? INBOX_PAGE_SIZE : MAIL_SHARE_LIMIT);
+  // Reading a message body is work for Thunderbird's main thread, so read a few at a time.
+  const results = await politeMap(selected, EXCERPT_CONCURRENCY, async (row, index) => {
+    try {
       let text = row.text;
       if (row.id !== undefined) {
         const deadline = AbortSignal.any([signal, AbortSignal.timeout(4000)]);
@@ -147,7 +152,11 @@ export async function mailExcerpts(rows, signal, { inbox = false } = {}) {
       const sent = new Date(row.date);
       return { ...row, date: Number.isNaN(sent.getTime()) ? row.date : sent.toLocaleString(), text: text?.trim(),
         reference: `Mail ${index + 1}` };
-    }));
+    } catch {
+      signal.throwIfAborted();
+      return undefined;
+    }
+  }, signal);
   signal.throwIfAborted();
-  return results.flatMap(result => result.status === "fulfilled" && result.value.text ? [result.value] : []);
+  return results.filter(result => result?.text);
 }

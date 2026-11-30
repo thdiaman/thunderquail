@@ -1,11 +1,13 @@
 // Search of the live Thunderbird mailboxes. It works alone, or fills the gap the companion's index leaves:
 // mail that arrived after a folder was last indexed, and folders the index has not reached yet.
+import { politeYield } from "./polite.mjs";
 import { mailIdentity } from "./privacy.mjs";
 
 export const GAP_MARGIN_MS = 24 * 60 * 60 * 1000;
 const MAX_KEYWORDS = 3;
 const QUERY_CAP = 400;
-const FOLDER_CONCURRENCY = 3;
+const FOLDER_CONCURRENCY = 2;
+const QUERY_PAGE_SIZE = 50;
 const SKIPPED_FOLDERS = ["junk", "trash", "outbox", "templates"];
 const STOPWORDS = new Set(`about above after again all also and any are because been before being between both but can could did does
 doing down during each email emails find for from further had has have having her here hers him his how into its itself just me
@@ -70,12 +72,14 @@ export function planGapSearch(folders, status) {
 
 async function queryFolder(folder, filters, signal) {
   const found = [];
-  let page = await browser.messages.query({ folderId: folder.id, ...filters });
+  await politeYield(signal);
+  let page = await browser.messages.query({ messagesPerPage: QUERY_PAGE_SIZE, folderId: folder.id, ...filters });
   try {
     while (page) {
       signal.throwIfAborted();
       found.push(...page.messages);
       if (found.length >= QUERY_CAP || !page.id) break;
+      await politeYield(signal);
       page = await browser.messages.continueList(page.id);
     }
   } finally {
@@ -84,9 +88,10 @@ async function queryFolder(folder, filters, signal) {
   return found.slice(0, QUERY_CAP);
 }
 
-async function inBatches(items, size, task) {
+async function inBatches(items, size, task, signal) {
   const results = [];
   for (let index = 0; index < items.length; index += size) {
+    await politeYield(signal);
     results.push(...await Promise.all(items.slice(index, index + size).map(task)));
   }
   return results;
@@ -111,9 +116,11 @@ export async function searchThunderbird({ query, from, since, before }, plan, { 
     };
     const queries = keywords.length ? keywords.map(keyword => ({ keyword, filters: { ...filters, fullText: keyword } }))
       : [{ keyword: "", filters }];
-    const results = await Promise.all(queries.map(async ({ keyword, filters: queryFilters }) => ({
-      keyword, messages: await queryFolder(folder, queryFilters, signal)
-    })));
+    // One query at a time: a full-text search of a folder is heavy work for Thunderbird.
+    const results = [];
+    for (const { keyword, filters: queryFilters } of queries) {
+      results.push({ keyword, messages: await queryFolder(folder, queryFilters, signal) });
+    }
     for (const { keyword, messages } of results) {
       for (const message of messages) {
         const entry = matches.get(message.id) ?? { message, keywords: new Set() };
@@ -121,7 +128,7 @@ export async function searchThunderbird({ query, from, since, before }, plan, { 
         matches.set(message.id, entry);
       }
     }
-  });
+  }, signal);
   signal.throwIfAborted();
   return [...matches.values()]
     .map(({ message, keywords: matched }) => ({

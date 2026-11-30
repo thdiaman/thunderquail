@@ -1,8 +1,10 @@
 // "What's new": everything unread and/or newer than a date, read live from Thunderbird with no cap,
 // then summarized in batches so that no number of messages overflows the model's context.
+import { politeYield } from "./polite.mjs";
 import { mailIdentity } from "./privacy.mjs";
 
 export const NEW_MAIL_BATCH = 20;
+const QUERY_PAGE_SIZE = 50;
 const MERGE_GROUP = 8;
 const SKIPPED_FOLDERS = ["junk", "trash", "outbox", "templates", "drafts", "sent"];
 
@@ -48,7 +50,9 @@ export async function collectNewMail({ unread = true, since = null, before = nul
   const counts = new Map();
   for (const folder of folders) {
     signal.throwIfAborted();
+    await politeYield(signal);
     let page = await browser.messages.query({
+      messagesPerPage: QUERY_PAGE_SIZE,
       folderId: folder.id,
       ...(unread && { read: false }),
       ...(since && { fromDate: since }),
@@ -68,6 +72,7 @@ export async function collectNewMail({ unread = true, since = null, before = nul
           counts.set(folder.label, (counts.get(folder.label) ?? 0) + 1);
         }
         if (!page.id) break;
+        await politeYield(signal);
         page = await browser.messages.continueList(page.id);
       }
     } finally {
