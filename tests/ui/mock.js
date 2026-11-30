@@ -9,6 +9,7 @@
   window.__llmCalls = [];
   window.__opened = [];
   window.__updated = [];
+  window.__bodyReads = [];
   window.__selected = null;
   window.__log = [];
   window.__logCleared = 0;
@@ -108,7 +109,10 @@
       query: async query => page(data.messages.filter(message => matches(message, query))),
       continueList: async id => { const list = lists.get(id); return page(list.found, list.offset); },
       abortList: async id => { lists.delete(id); },
-      listInlineTextParts: async id => [{ contentType: "text/plain", content: data.messages.find(message => message.id === id).body }],
+      listInlineTextParts: async id => {
+        window.__bodyReads.push(id);
+        return [{ contentType: "text/plain", content: data.messages.find(message => message.id === id).body }];
+      },
       update: async (id, properties) => {
         const message = data.messages.find(item => item.id === id);
         if (!message) throw new Error(`Message not found: ${id}`);
@@ -121,9 +125,10 @@
   };
 
   const realFetch = window.fetch.bind(window);
-  const sse = (events) => new Response(new ReadableStream({
+  const sse = (events, delay = 0) => new Response(new ReadableStream({
     async start(controller) {
       const encoder = new TextEncoder();
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
       for (const item of events) {
         controller.enqueue(encoder.encode(`data: ${typeof item === "string" ? item : JSON.stringify(item)}\n\n`));
         await new Promise(resolve => setTimeout(resolve, 0));
@@ -152,6 +157,8 @@
       try { question = String(JSON.parse(asked.content).request ?? asked.content); } catch { question = String(asked.content); }
     }
     const call = (name, args) => ({ name, arguments: JSON.stringify(args) });
+    const digestCall = system.startsWith("Summarize each") || system.startsWith("Combine the") || system.startsWith("Write a digest");
+    const delay = /hang test/i.test(question) ? 600000 : /slow test/i.test(question) ? 4200 : digestCall ? 300 : 0;
     let text = "Hello.";
     let tool;
     if (system.startsWith("Summarize each supplied email")) {
@@ -196,9 +203,9 @@
     window.__llmCalls.push(record);
     if (tool) {
       return sse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: `call${window.__llmCalls.length}`, type: "function", function: tool }] } }] },
-        { choices: [{ delta: {}, finish_reason: "tool_calls" }] }, "[DONE]"]);
+        { choices: [{ delta: {}, finish_reason: "tool_calls" }] }, "[DONE]"], delay);
     }
-    return sse([{ choices: [{ delta: { content: text } }] }, { choices: [{ delta: {}, finish_reason: "stop" }] }, "[DONE]"]);
+    return sse([{ choices: [{ delta: { content: text } }] }, { choices: [{ delta: {}, finish_reason: "stop" }] }, "[DONE]"], delay);
   }
 
   window.fetch = (input, init = {}) => {

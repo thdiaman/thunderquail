@@ -395,6 +395,117 @@
       check("the heading is styled as a heading", parseFloat(sizes[0]) > parseFloat(sizes[1]), sizes.join(" vs "));
     },
 
+    async rapid() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      const clicked = window.__data.messages.slice(0, 6);
+      for (const message of clicked) {
+        window.__selected = message;
+        window.__fire("mailSelection", { windowId: 1 });
+        await sleep(30);
+      }
+      await waitFor(() => $("#context-subject").textContent === `Reading: ${clicked.at(-1).subject}`, "settled on the last email");
+      await sleep(600);
+      check("clicking through six emails read only the one it settled on", window.__bodyReads.length <= 2 && window.__bodyReads.at(-1) === clicked.at(-1).id, window.__bodyReads);
+    },
+
+    async exclude() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      const first = window.__data.messages[0];
+      window.__selected = first;
+      window.__fire("mailSelection", { windowId: 1 });
+      await waitFor(() => $("#context-subject").textContent === `Reading: ${first.subject}`, "attached");
+      check("no extra row for Never share", !$(".attachment-exclusion") && $("#exclude-attachment").tagName === "BUTTON" && !!$("#exclude-attachment").closest(".attachment-actions"));
+      check("it starts as Never share", $("#exclude-attachment").getAttribute("aria-pressed") === "false" && $("#exclude-attachment").title === "Never share this email");
+      $("#exclude-attachment").click();
+      await waitFor(() => $("#context-subject").textContent.startsWith("Never shared:"), "excluded");
+      check("the button now offers to take it back", $("#exclude-attachment").getAttribute("aria-pressed") === "true" && $("#exclude-attachment").title === "Allow sharing this email again" && !$("#exclude-attachment").disabled);
+      check("the exclusion is stored", Object.keys(await browser.storage.local.get(null)).some(key => key.startsWith("excluded_email:")));
+      check("nothing is attached and the sync button is off", $("#sync-email").disabled && /shield button/.test($("#context-destination").textContent));
+      check("the quick actions do not offer to work on it", !actions().includes("Summarize"), actions());
+
+      const second = window.__data.messages[1];
+      window.__selected = second;
+      window.__fire("mailSelection", { windowId: 1 });
+      await waitFor(() => $("#context-subject").textContent === `Selected, not shared: ${second.subject}` || $("#context-subject").textContent === `Reading: ${second.subject}`, "another email");
+      window.__selected = first;
+      window.__fire("mailSelection", { windowId: 1 });
+      await waitFor(() => $("#context-subject").textContent.startsWith("Never shared:"), "still excluded when selected again");
+      check("it stays excluded after selecting other emails", $("#exclude-attachment").getAttribute("aria-pressed") === "true");
+
+      $("#exclude-attachment").click();
+      await waitFor(() => $("#context-subject").textContent === `Reading: ${first.subject}`, "attached again");
+      check("taking it back removes the exclusion and attaches the email", !Object.keys(await browser.storage.local.get(null)).some(key => key.startsWith("excluded_email:")) && $("#exclude-attachment").getAttribute("aria-pressed") === "false");
+    },
+
+    async activity() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      check("no activity bar while idle", $("#activity").hidden && !document.body.classList.contains("working"));
+
+      // Quick work, such as reading a clicked email, must not make the bar flash.
+      let flashed = false;
+      const watcher = setInterval(() => { if (!$("#activity").hidden) flashed = true; }, 20);
+      window.__selected = window.__data.messages[0];
+      window.__fire("mailSelection", { windowId: 1 });
+      await waitFor(() => $("#context-subject").textContent.startsWith("Reading:"), "attached");
+      await sleep(700);
+      clearInterval(watcher);
+      check("reading a clicked email does not flash the bar", !flashed);
+
+      ask("slow test please");
+      await waitFor(() => !$("#activity").hidden, "activity bar appears");
+      check("the bar names the step", /Connecting|Generating/.test($("#activity-text").textContent), $("#activity-text").textContent);
+      check("the animated dots are there", $("#activity .activity-dots").children.length === 3);
+      check("the page is marked as working", document.body.classList.contains("working"));
+      check("the Stop button is shown", $("#send").getAttribute("aria-label") === "Stop");
+      check("the empty reply shows it is coming", getComputedStyle($(".assistant-turn .message-body"), "::before").content !== "none");
+      await waitFor(() => /^\d+ s$/.test($("#activity-time").textContent), "elapsed time appears");
+      check("an elapsed time counts up", true, $("#activity-time").textContent);
+      await waitFor(() => document.body.textContent.includes("Hello."), "answer", 30000);
+      await waitFor(() => $("#activity").hidden, "activity bar goes away");
+      check("it is gone when the answer is there", $("#activity").hidden && !document.body.classList.contains("working") && $("#activity-time").textContent !== undefined);
+      check("an idle empty bubble does not pulse", getComputedStyle($(".assistant-turn .message-body"), "::before").content === "none");
+    },
+
+    async activityshot() {
+      // Leaves a request running, so that a screenshot shows the bar mid-work.
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      ask("hang test please");
+      await waitFor(() => !$("#activity").hidden, "activity bar appears");
+      await sleep(1500);
+      check("the bar is showing while the model has not answered", !$("#activity").hidden && $("#send").getAttribute("aria-label") === "Stop");
+    },
+
+    async activityprogress() {
+      await waitFor(() => actions().includes("What's new?"), "action row");
+      button("What's new?").click();
+      await waitFor(() => $(".mail-list"), "card");
+      const seen = [];
+      const watcher = setInterval(() => {
+        if (!$("#activity").hidden && !$("#activity-progress").hidden && $("#activity-progress").hasAttribute("value")) seen.push(Number($("#activity-progress").value));
+      }, 10);
+      button("Summarize all 62").click();
+      await waitFor(() => document.body.textContent.includes("Covered 62 of 62"), "digest", 40000);
+      await sleep(200);
+      clearInterval(watcher);
+      check("a progress bar followed the digest", seen.length > 0 && seen.every(value => value >= 0 && value <= 1), seen.slice(0, 12));
+      check("and it moved forward", seen.length < 2 || seen.at(-1) >= seen[0], seen.slice(0, 12));
+      check("it is hidden afterwards", $("#activity-progress").hidden && $("#activity").hidden);
+    },
+
+    async activityconfirm() {
+      await waitFor(() => actions().includes("What's new?"), "action row");
+      button("What's new?").click();
+      await waitFor(() => $(".mail-list"), "card");
+      ask("Mark the unimportant ones as read");
+      await waitFor(() => !$("#confirm-mailbox").hidden, "confirmation");
+      await sleep(600);
+      check("the bar steps aside while a confirmation waits for you", $("#activity").hidden);
+      $("#cancel-action").click();
+      await waitFor(() => document.body.textContent.includes("Mailbox action canceled."), "canceled");
+      await sleep(300);
+      check("and nothing is left running", $("#activity").hidden && !document.body.classList.contains("working"));
+    },
+
     async notsetup() {
       await waitFor(() => indexLabel() === "Index: not set up", `label (now ${indexLabel()})`);
       check("still offers actions", same(actions(), ["What's new?", "Find an email", "Write an email"]), actions());
