@@ -11,6 +11,9 @@
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   // Really on screen: not just without the hidden attribute, but laid out and not covered by a hidden ancestor.
   const visible = element => Boolean(element) && !element.hidden && element.getClientRects().length > 0 && getComputedStyle(element).visibility !== "hidden";
+  // Using is the email the assistant reads. Selected is what is clicked in Thunderbird.
+  const using = () => ($("#using-button").hidden ? "" : $("#context-subject").textContent);
+  const selected = () => $("#selected-text").textContent;
   const button = label => [...document.querySelectorAll("button")].find(item => item.textContent.trim().startsWith(label));
 
   async function waitFor(fn, label, timeout = 60000) {
@@ -39,10 +42,8 @@
       check("no Mail menu", !$("#mail-menu") && !$("#mail-menu-button") && !$("[data-mail-action]"));
       check("fixed header controls", $("#index-status") && $("#new-chat") && $("#settings"));
       check("index indicator is not a checkbox", !$("#search-index"));
-      check("context line without an email", $("#context-subject").textContent === "No email selected", $("#context-subject").textContent);
-      check("context controls always present",
-        ["#attachment-scope", "#preview-attachment", "#sync-email", "#remove-attachment", "#exclude-attachment"]
-          .every(selector => $(selector) && getComputedStyle($(selector)).display !== "none"));
+      check("nothing in use and nothing selected", visible($("#using-none")) && $("#using-none").textContent === "nothing" && selected() === "nothing", selected());
+      check("no controls when there is nothing to act on", ["#using-button", "#remove-attachment", "#selected-action", "#exclude-attachment"].every(selector => !visible($(selector))));
       check("action row for a fresh chat", same(actions(), ["What's new?", "Find an email", "Write an email"]), actions());
       check("example prompts are shown", getComputedStyle($(".chat-empty")).display !== "none");
       check("action row has no disabled buttons", ![...$("#quick-actions").querySelectorAll("button")].some(item => item.disabled));
@@ -77,7 +78,7 @@
       check("digest shown", document.body.textContent.includes("merged 4 parts"));
       const refs = calls.flatMap(call => call.refs ?? []);
       check("citations match list positions", refs.includes("Mail 62") && !refs.includes("Mail 63") && refs.length === 62, refs.length);
-      await waitFor(() => same(actions(), ["What needs a reply?", "Action items from these"]), `follow-ups (now ${actions()})`);
+      await waitFor(() => same(actions(), ["What's new?", "What needs a reply?", "Action items from these"]), `follow-ups (now ${actions()})`);
     },
 
     async narrow() {
@@ -104,18 +105,18 @@
       check("assistant told what the search covered", tool && /coverage/.test(tool.last) && /index is current through/.test(tool.last), tool?.last.slice(-300));
       const details = $(".context-details").textContent;
       check("coverage visible to the user", /matched directly in Thunderbird/.test(details), details);
-      check("row after a search", same(actions(), ["Summarize these", "Show more results"]), actions());
+      check("row after a search", same(actions(), ["What's new?", "Summarize these", "Show more results"]), actions());
     },
 
     async email() {
       await waitFor(() => indexLabel() === "Index: ready", "index ready");
       window.__selected = window.__data.messages[0];
       window.__fire("mailSelection", { windowId: 1 });
-      await waitFor(() => $("#context-subject").textContent === "Reading: Invoice for the garden project", "email attached");
-      check("action row with an email", same(actions(), ["Summarize", "Action items", "Draft a reply", "Find related emails"]), actions());
+      await waitFor(() => using() === "Invoice for the garden project", "email attached");
+      check("action row with an email", same(actions(), ["What's new?", "Summarize", "Action items", "Draft a reply", "Related"]), actions());
       button("Summarize").click();
-      await waitFor(() => same(actions(), ["Draft a reply", "Find related emails"]), `summary follow-ups (now ${actions()})`);
-      button("Find related emails").click();
+      await waitFor(() => same(actions(), ["What's new?", "Draft a reply", "Related"]), `summary follow-ups (now ${actions()})`);
+      button("Related").click();
       await waitFor(() => $(".mail-list"), "related results");
       const titles = texts(document.querySelectorAll(".mail-list a.mail-subject"));
       check("related mail includes new mail the index lacks", titles.some(title => title.includes("Invoice reminder")), titles);
@@ -406,7 +407,7 @@
         window.__fire("mailSelection", { windowId: 1 });
         await sleep(30);
       }
-      await waitFor(() => $("#context-subject").textContent === `Reading: ${clicked.at(-1).subject}`, "settled on the last email");
+      await waitFor(() => using() === clicked.at(-1).subject, "settled on the last email");
       await sleep(600);
       check("clicking through six emails read only the one it settled on", window.__bodyReads.length <= 2 && window.__bodyReads.at(-1) === clicked.at(-1).id, window.__bodyReads);
     },
@@ -416,28 +417,68 @@
       const first = window.__data.messages[0];
       window.__selected = first;
       window.__fire("mailSelection", { windowId: 1 });
-      await waitFor(() => $("#context-subject").textContent === `Reading: ${first.subject}`, "attached");
-      check("no extra row for Never share", !$(".attachment-exclusion") && $("#exclude-attachment").tagName === "BUTTON" && !!$("#exclude-attachment").closest(".attachment-actions"));
-      check("it starts as Never share", $("#exclude-attachment").getAttribute("aria-pressed") === "false" && $("#exclude-attachment").title === "Never share this email");
+      await waitFor(() => using() === first.subject, "attached");
+      check("Never share is not on the bar", !visible($("#exclude-attachment")));
+      $("#using-button").click();
+      await waitFor(() => visible($("#context-panel")), "the panel opens");
+      check("it is a labeled button in the panel", visible($("#exclude-attachment")) && $("#exclude-attachment").textContent === "Never share this email" && $("#context-panel").contains($("#exclude-attachment")));
       $("#exclude-attachment").click();
-      await waitFor(() => $("#context-subject").textContent.startsWith("Never shared:"), "excluded");
-      check("the button now offers to take it back", $("#exclude-attachment").getAttribute("aria-pressed") === "true" && $("#exclude-attachment").title === "Allow sharing this email again" && !$("#exclude-attachment").disabled);
+      await waitFor(() => using() === "", "no longer used");
+      check("the panel closes with it", !visible($("#context-panel")));
+      check("Selected says never shared and offers to take it back", /never shared$/.test(selected()) && visible($("#selected-action")) && $("#selected-action").textContent === "Allow sharing", selected());
       check("the exclusion is stored", Object.keys(await browser.storage.local.get(null)).some(key => key.startsWith("excluded_email:")));
-      check("nothing is attached and the sync button is off", $("#sync-email").disabled && /shield button/.test($("#context-destination").textContent));
-      check("the quick actions do not offer to work on it", !actions().includes("Summarize"), actions());
+      check("the quick actions do not offer to work on it, but What's new stays", !actions().includes("Summarize") && actions()[0] === "What's new?", actions());
 
       const second = window.__data.messages[1];
       window.__selected = second;
       window.__fire("mailSelection", { windowId: 1 });
-      await waitFor(() => $("#context-subject").textContent === `Selected, not shared: ${second.subject}` || $("#context-subject").textContent === `Reading: ${second.subject}`, "another email");
+      await waitFor(() => selected() === second.subject, "another email is selected");
       window.__selected = first;
       window.__fire("mailSelection", { windowId: 1 });
-      await waitFor(() => $("#context-subject").textContent.startsWith("Never shared:"), "still excluded when selected again");
-      check("it stays excluded after selecting other emails", $("#exclude-attachment").getAttribute("aria-pressed") === "true");
+      await waitFor(() => /never shared$/.test(selected()), "still excluded when selected again");
+      $("#selected-action").click();
+      await waitFor(() => using() === first.subject, "attached again");
+      check("allowing it removes the exclusion and uses the email again", !Object.keys(await browser.storage.local.get(null)).some(key => key.startsWith("excluded_email:")) && selected() === "same email");
+    },
 
-      $("#exclude-attachment").click();
-      await waitFor(() => $("#context-subject").textContent === `Reading: ${first.subject}`, "attached again");
-      check("taking it back removes the exclusion and attaches the email", !Object.keys(await browser.storage.local.get(null)).some(key => key.startsWith("excluded_email:")) && $("#exclude-attachment").getAttribute("aria-pressed") === "false");
+    async usingselected() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      check("What's new is there before anything is selected", actions()[0] === "What's new?");
+      const [first, second] = window.__data.messages;
+      window.__selected = first;
+      window.__fire("mailSelection", { windowId: 1 });
+      await waitFor(() => using() === first.subject, "the first email is used");
+      check("before the first message, Using follows Selected", selected() === "same email" && !visible($("#selected-action")) && visible($("#remove-attachment")));
+      check("What's new is still there with an email in use", actions()[0] === "What's new?" && actions().includes("Summarize"), actions());
+
+      ask("hello");
+      await waitFor(() => document.body.textContent.includes("Hello."), "answer");
+      window.__selected = second;
+      window.__fire("mailSelection", { windowId: 1 });
+      await waitFor(() => selected() === second.subject, "another email is clicked");
+      check("after the first message, Using stays and Selected differs", using() === first.subject && visible($("#selected-action")) && $("#selected-action").textContent === "Use this");
+      check("and What's new did not go away", actions()[0] === "What's new?", actions());
+      $("#selected-action").click();
+      await waitFor(() => using() === second.subject, "switched");
+      check("Use this makes the clicked email the one in use", selected() === "same email" && !visible($("#selected-action")));
+
+      $("#remove-attachment").click();
+      await waitFor(() => using() === "", "stopped using it");
+      check("the cross stops using it, and Selected offers it again", selected() === second.subject && $("#selected-action").textContent === "Use this");
+      $("#selected-action").click();
+      await waitFor(() => using() === second.subject, "used again");
+
+      $("#using-button").click();
+      await waitFor(() => visible($("#context-panel")), "the panel opens");
+      check("the panel says who it is shared with, quietly", /^Shared with mock-llm/.test($("#context-destination").textContent), $("#context-destination").textContent);
+      check("it shows exactly what is shared", $("#attachment-text").textContent.includes(second.body), $("#attachment-text").textContent.slice(0, 80));
+      check("the whole conversation is a checkbox, off by default", $("#attachment-thread").type === "checkbox" && !$("#attachment-thread").checked);
+      $("#attachment-thread").click();
+      await waitFor(() => /1\/1 messages/.test($("#context-destination").textContent), "thread included");
+      check("turning it on includes the thread, and the panel stays open", $("#attachment-thread").checked && visible($("#context-panel")));
+      $("#attachment-thread").click();
+      await waitFor(() => !/messages/.test($("#context-destination").textContent), "thread off");
+      check("and off again", !$("#attachment-thread").checked);
     },
 
     async activity() {
@@ -449,7 +490,7 @@
       const watcher = setInterval(() => { if (!$("#activity").hidden) flashed = true; }, 20);
       window.__selected = window.__data.messages[0];
       window.__fire("mailSelection", { windowId: 1 });
-      await waitFor(() => $("#context-subject").textContent.startsWith("Reading:"), "attached");
+      await waitFor(() => using() !== "", "attached");
       await sleep(700);
       clearInterval(watcher);
       check("reading a clicked email does not flash the bar", !flashed);
@@ -529,7 +570,7 @@
       await waitFor(() => indexLabel() === "Index: ready", "index ready");
       window.__selected = window.__data.messages[0];
       window.__fire("mailSelection", { windowId: 1 });
-      await waitFor(() => $("#context-subject").textContent.startsWith("Reading:"), "attached");
+      await waitFor(() => using() !== "", "attached");
       ask("move this to Archive please");
       await waitFor(() => visible($("#confirm-mailbox")), "confirmation");
       check("the confirmation is on screen", visible($("#confirm-mailbox")));
@@ -539,7 +580,7 @@
       await waitFor(() => indexLabel() === "Index: ready", "index ready");
       window.__selected = window.__data.messages[0];
       window.__fire("mailSelection", { windowId: 1 });
-      await waitFor(() => $("#context-subject").textContent.startsWith("Reading:"), "attached");
+      await waitFor(() => using() !== "", "attached");
       ask("move this to Archive please");
       await waitFor(() => visible($("#confirm-mailbox")), "confirmation");
       const bubbles = () => [...document.querySelectorAll(".assistant-turn")].map(turn => turn.textContent.trim());
