@@ -28,11 +28,18 @@ export function isRemovalRequest(question) {
   return /\b(?:delet\w*|remov\w*|discard\w*|eras\w*|purge\w*|trash|spam|j[ua]nk|get rid of|throw away)\b/i.test(question);
 }
 
+export const MAX_PARALLEL_CALLS = 8;
+
+/**
+ * Collects the streamed pieces of tool calls into `calls`, by their index. A model may ask for several tools in one reply.
+ * The caller uses the first and answers the others as skipped, so that the conversation stays valid.
+ */
 export function collectToolDelta(calls, delta) {
-  if (delta.index !== 0 || (delta.type && delta.type !== "function")) {
-    throw new Error("The chat provider requested more than one tool or an unsupported tool type.");
+  const index = delta.index ?? 0;
+  if (!Number.isInteger(index) || index < 0 || index >= MAX_PARALLEL_CALLS || (delta.type && delta.type !== "function")) {
+    throw new Error("The chat provider requested an unsupported tool call.");
   }
-  const call = calls[0] ??= { name: "", arguments: "" };
+  const call = calls[index] ??= { name: "", arguments: "" };
   if (delta.id) call.id = delta.id;
   call.name += delta.function?.name ?? "";
   call.arguments += delta.function?.arguments ?? "";
