@@ -1019,81 +1019,136 @@ body.settings {
   max-width: 100%;
 }
 
-.attachment-heading {
+.context-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
-}
-
-.attachment-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  margin-inline-start: auto;
-}
-
-.attachment-label {
-  display: grid;
-  flex: 1 1 6rem;
+  gap: 8px;
   min-width: 0;
-}
-
-.attachment-scope-control {
-  position: relative;
-}
-
-#attachment-scope {
-  appearance: none;
   min-height: 26px;
-  padding: 3px 24px 3px 8px;
-  border: none;
-  border-radius: 999px;
-  background: light-dark(rgba(0, 0, 0, 0.03), rgba(255, 255, 255, 0.08));
-  color: CanvasText;
-  font: inherit;
-  font-size: 0.8rem;
 }
 
-#attachment-scope:enabled {
+.context-label {
+  flex: none;
+  width: 4.4rem;
+  color: color-mix(in srgb, CanvasText 66%, Canvas);
+  font-size: 0.76rem;
+}
+
+.context-title {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
   cursor: pointer;
 }
 
-.attachment-scope-control > .chat-icon {
-  position: absolute;
-  inset-inline-end: 6px;
-  top: 50%;
-  width: 13px;
-  height: 13px;
-  transform: translateY(-50%);
-  pointer-events: none;
+.overlay-chat .context-title {
+  padding: 0;
+  font-size: inherit;
 }
 
-#exclude-attachment[aria-pressed="true"] {
-  background: color-mix(in srgb, #b3423a 20%, transparent);
-  color: light-dark(#a02f27, #ff9d96);
+.context-title:hover #context-subject {
+  text-decoration: underline;
 }
 
-#context-subject {
+.context-text {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.context-muted {
+  color: color-mix(in srgb, CanvasText 66%, Canvas);
+}
+
+#context-subject {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.context-row:has(> .context-title) {
+  justify-content: flex-start;
+}
+
+.context-row > .icon-button {
+  margin-inline-start: auto;
+}
+
+#selected-action {
+  flex: none;
+}
+
+#context-panel {
+  position: fixed;
+  inset: auto;
+  top: var(--context-panel-top, 80px);
+  left: max(6px, min(var(--context-panel-left, 6px), 100vw - min(24rem, 100vw - 12px) - 6px));
+  width: min(24rem, calc(100vw - 12px));
+  max-height: calc(100vh - var(--context-panel-top, 80px) - 8px);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid color-mix(in srgb, CanvasText 22%, Canvas);
+  border-radius: 8px;
+  background: Canvas;
+  color: CanvasText;
+  font-size: 0.85rem;
+  box-shadow: 0 2px 10px color-mix(in srgb, CanvasText 23%, transparent);
+}
+
+#context-panel:popover-open {
+  display: grid;
+  gap: 8px;
+}
+
 #context-destination {
-  overflow-wrap: anywhere;
+  color: color-mix(in srgb, CanvasText 66%, Canvas);
   font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}
+
+#context-destination:empty {
+  display: none;
+}
+
+.context-thread {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-weight: 400;
 }
 
 #attachment-text {
-  max-height: min(22vh, 10rem);
+  max-height: min(30vh, 12rem);
+  margin: 0;
+  padding: 6px;
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: inherit;
-  margin-block: 5px;
+  font-size: 0.82rem;
+  border: 1px solid color-mix(in srgb, CanvasText 16%, Canvas);
+  border-radius: 4px;
+  background: color-mix(in srgb, CanvasText 4%, Canvas);
+}
+
+#exclude-attachment {
+  justify-self: start;
 }
 
 #index-status {
@@ -1442,7 +1497,7 @@ body.settings {
   height: 14px;
 }
 
-.overlay-chat :is(.chat-ghost, .message-actions button, .indexed-sources button, #quick-actions button, #attachment-scope, #exclude-attachment):focus-visible {
+.overlay-chat :is(.chat-ghost, .message-actions button, .indexed-sources button, #quick-actions button, #using-button, #exclude-attachment):focus-visible {
   outline: 2px solid Highlight;
   outline-offset: 2px;
 }
@@ -1456,7 +1511,7 @@ body.settings {
   background: #12585b;
 }
 
-.overlay-chat :is(.chat-chip, .chat-ghost, #attachment-scope):disabled {
+.overlay-chat :is(.chat-chip, .chat-ghost):disabled {
   opacity: 0.6;
 }
 

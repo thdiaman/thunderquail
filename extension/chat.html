@@ -73,37 +73,29 @@
     </div>
     <section class="attachment-controls" aria-label="Email context">
       <div id="attachment" class="mail-context">
-        <div class="attachment-heading">
-          <div class="attachment-label" aria-live="polite">
-            <strong id="context-subject"></strong>
-            <small id="context-destination"></small>
-          </div>
-          <div class="attachment-actions">
-            <div class="attachment-scope-control">
-              <label class="visually-hidden" for="attachment-scope">Attachment scope</label>
-              <select id="attachment-scope">
-                <option value="email">This email</option>
-                <option value="thread">Full thread</option>
-              </select>
-              <svg class="chat-icon" aria-hidden="true"><use href="#chat-icon-chevron"/></svg>
-            </div>
-            <button id="preview-attachment" class="chat-ghost icon-button" type="button" aria-label="Preview" title="Preview attachment" aria-expanded="false" aria-controls="attachment-preview">
-              <svg class="chat-icon" aria-hidden="true"><use href="#chat-icon-eye"/></svg>
-            </button>
-            <button id="sync-email" class="chat-ghost icon-button" type="button" aria-label="Use the selected email" title="Use the selected email">
-              <svg class="chat-icon" aria-hidden="true"><use href="#chat-icon-sync"/></svg>
-            </button>
-            <button id="exclude-attachment" class="chat-ghost icon-button" type="button" aria-pressed="false" aria-label="Never share this email" title="Never share this email">
-              <svg class="chat-icon" aria-hidden="true"><use href="#chat-icon-block"/></svg>
-            </button>
-            <button id="remove-attachment" class="chat-ghost icon-button" type="button" aria-label="Remove attachment" title="Remove attachment">
-              <svg class="chat-icon" aria-hidden="true"><use href="#chat-icon-close"/></svg>
-            </button>
-          </div>
+        <div class="context-row">
+          <span class="context-label">Using</span>
+          <button id="using-button" class="context-title" type="button" popovertarget="context-panel" aria-haspopup="dialog" aria-expanded="false" hidden>
+            <span id="context-subject"></span>
+            <svg class="chat-icon" aria-hidden="true"><use href="#chat-icon-chevron"/></svg>
+          </button>
+          <span id="using-none" class="context-text context-muted">nothing</span>
+          <button id="remove-attachment" class="chat-ghost icon-button" type="button" aria-label="Stop using this email" title="Stop using this email" hidden>
+            <svg class="chat-icon" aria-hidden="true"><use href="#chat-icon-close"/></svg>
+          </button>
         </div>
-        <div id="attachment-preview" hidden>
-          <pre id="attachment-text" tabindex="0"></pre>
+        <div class="context-row">
+          <span class="context-label">Selected</span>
+          <span id="selected-text" class="context-text context-muted">nothing</span>
+          <button id="selected-action" class="chat-chip" type="button" hidden></button>
         </div>
+      </div>
+      <div id="context-panel" popover aria-label="What is shared">
+        <small id="context-destination"></small>
+        <label class="context-thread"><input id="attachment-thread" type="checkbox"> Include the whole conversation</label>
+        <strong>What is shared</strong>
+        <pre id="attachment-text" tabindex="0"></pre>
+        <button id="exclude-attachment" class="chat-chip" type="button" hidden>Never share this email</button>
       </div>
     </section>
     <div id="status" role="status">Loading settings…</div>

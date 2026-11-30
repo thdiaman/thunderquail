@@ -31,13 +31,15 @@ const transcript = document.querySelector("#transcript");
 const status = document.querySelector("#status");
 const model = document.querySelector("#model");
 const attachment = document.querySelector("#attachment");
-const syncEmail = document.querySelector("#sync-email");
+const usingButton = document.querySelector("#using-button");
+const usingNone = document.querySelector("#using-none");
+const selectedText = document.querySelector("#selected-text");
+const selectedAction = document.querySelector("#selected-action");
+const attachmentThread = document.querySelector("#attachment-thread");
+const contextPanel = document.querySelector("#context-panel");
 const contextSubject = document.querySelector("#context-subject");
 const contextDestination = document.querySelector("#context-destination");
-const attachmentScope = document.querySelector("#attachment-scope");
 const quickActions = document.querySelector("#quick-actions");
-const previewAttachment = document.querySelector("#preview-attachment");
-const attachmentPreview = document.querySelector("#attachment-preview");
 const attachmentText = document.querySelector("#attachment-text");
 const removeAttachment = document.querySelector("#remove-attachment");
 const excludeAttachment = document.querySelector("#exclude-attachment");
@@ -721,39 +723,68 @@ async function proposeMailboxAction(question, reply, signal) {
   return target;
 }
 
+// Two rows keep apart two different things. Using is the email the assistant reads, which is what gets sent to the provider.
+// Selected is whatever is clicked in Thunderbird right now. They are the same email until the user clicks elsewhere.
 function showAttachment() {
   const busy = Boolean(request || attachmentRequest);
-  const target = exclusionTarget();
-  const blocked = !pinnedEmail && followedExcluded;
-  const unsynced = Boolean(followedEmail) && !followedExcluded && followedEmail.id !== pinnedEmail?.message.id;
-  syncEmail.disabled = busy || !endpoint || !unsynced;
-  syncEmail.title = unsynced ? `Use the selected email · ${followedEmail.subject || "(no subject)"}` : "Use the selected email";
   attachment.toggleAttribute("data-empty", !pinnedEmail);
-  contextSubject.textContent = pinnedEmail ? `Reading: ${pinnedEmail.subject}`
-    : blocked ? `Never shared: ${followedEmail.subject || "(no subject)"}`
-      : followedEmail ? `Selected, not shared: ${followedEmail.subject || "(no subject)"}` : "No email selected";
-  contextSubject.title = contextSubject.textContent;
+
+  usingButton.hidden = !pinnedEmail;
+  usingNone.hidden = Boolean(pinnedEmail);
+  removeAttachment.hidden = !pinnedEmail;
+  removeAttachment.disabled = busy;
+  contextSubject.textContent = pinnedEmail ? pinnedEmail.subject || "(no subject)" : "";
+  usingButton.title = pinnedEmail ? `${contextSubject.textContent}\nShow what is shared` : "";
   contextDestination.textContent = pinnedEmail
     ? `Shared with ${pinnedEmail.destination}${pinnedEmail.scope === "thread" ? ` · ${pinnedEmail.parts.length}/${pinnedEmail.total} messages` : ""}${pinnedEmail.masked ? " · Credentials masked" : ""}`
-    : blocked ? "You chose never to share this email. Use the shield button to allow it again."
-      : followedEmail ? "Use the sync button to include it in your questions." : "Select an email in Thunderbird to ask about it.";
+    : "";
   const text = pinnedEmail?.viewerName ? `Your name: ${pinnedEmail.viewerName}\n\n${pinnedEmail.text}` : pinnedEmail?.text ?? "";
   if (attachmentText.textContent !== text) attachmentText.textContent = text;
-  previewAttachment.disabled = !pinnedEmail;
-  removeAttachment.disabled = busy || !pinnedEmail;
-  excludeAttachment.disabled = busy || !target;
-  excludeAttachment.setAttribute("aria-pressed", String(Boolean(target?.excluded)));
-  const label = target?.excluded ? "Allow sharing this email again" : "Never share this email";
-  excludeAttachment.title = label;
-  excludeAttachment.setAttribute("aria-label", label);
-  attachmentScope.value = pinnedEmail?.scope ?? "email";
-  attachmentScope.disabled = busy || !pinnedEmail;
+  attachmentThread.checked = pinnedEmail?.scope === "thread";
+  attachmentThread.disabled = busy || !pinnedEmail;
+  excludeAttachment.hidden = !pinnedEmail;
+  excludeAttachment.disabled = busy;
+
+  const same = Boolean(followedEmail) && followedEmail.id === pinnedEmail?.message.id;
+  const subject = followedEmail?.subject || "(no subject)";
+  let action = "";
+  let mode = "use";
+  if (!followedEmail) {
+    selectedText.textContent = "nothing";
+  } else if (same) {
+    selectedText.textContent = "same email";
+  } else if (followedExcluded) {
+    selectedText.textContent = `${subject} · never shared`;
+    action = "Allow sharing";
+    mode = "allow";
+  } else {
+    selectedText.textContent = subject;
+    action = endpoint ? "Use this" : "";
+  }
+  selectedText.classList.toggle("context-muted", !followedEmail || same || followedExcluded);
+  selectedText.title = followedEmail ? subject : "";
+  selectedAction.hidden = !action || busy;
+  selectedAction.textContent = action;
+  selectedAction.dataset.mode = mode;
 }
 
+// The panel under the Using row shows what is shared. It closes when the email changes or a message is sent.
 function setAttachmentPreview(open) {
-  previewAttachment.setAttribute("aria-expanded", String(open));
-  attachmentPreview.hidden = !open;
+  if (!open && contextPanel.matches(":popover-open")) contextPanel.hidePopover();
 }
+
+function placeContextPanel() {
+  const anchor = attachment.getBoundingClientRect();
+  contextPanel.style.setProperty("--context-panel-left", `${anchor.left}px`);
+  contextPanel.style.setProperty("--context-panel-top", `${anchor.bottom + 3}px`);
+}
+
+contextPanel.addEventListener("beforetoggle", event => {
+  if (event.newState === "open") placeContextPanel();
+});
+contextPanel.addEventListener("toggle", () => {
+  usingButton.setAttribute("aria-expanded", String(contextPanel.matches(":popover-open")));
+});
 
 function clearAttachment() {
   pinnedEmail = undefined;
@@ -877,7 +908,6 @@ async function attachContext(message, scope = "email", automatic = false) {
     if (endpoint?.href !== destination.href) return;
     pinnedEmail = attachmentContent({ ...content, scope, message, identity, automatic, viewerName,
       destination: destination.hostname });
-    setAttachmentPreview(false);
     status.textContent = "";
     debugLog("attach", "done", {
       scope, automatic, chars: pinnedEmail.text.length, parts: pinnedEmail.parts.length, masked: pinnedEmail.masked,
@@ -919,21 +949,26 @@ function followSelection() {
   if (followedEmail) attachContext(followedEmail, "email", true);
 }
 
-syncEmail.addEventListener("click", () => attachContext(followedEmail));
-attachmentScope.addEventListener("change", () => {
-  if (pinnedEmail) attachContext(pinnedEmail.message, attachmentScope.value);
+selectedAction.addEventListener("click", () => {
+  if (!followedEmail) return;
+  if (selectedAction.dataset.mode === "allow") {
+    const identity = mailIdentity(followedEmail.headerMessageId);
+    if (identity) toggleExclusion({ identity, subject: followedEmail.subject || "", excluded: true });
+  } else {
+    attachContext(followedEmail);
+  }
 });
-
-previewAttachment.addEventListener("click", () => setAttachmentPreview(attachmentPreview.hidden));
+attachmentThread.addEventListener("change", () => {
+  if (pinnedEmail) attachContext(pinnedEmail.message, attachmentThread.checked ? "thread" : "email");
+});
 removeAttachment.addEventListener("click", () => {
   autoFollow = false;
   clearAttachment();
   prompt.focus();
 });
 
-// One button, both ways: "Never share this email" and, when it is already excluded, "Allow sharing this email again".
-excludeAttachment.addEventListener("click", async () => {
-  const target = exclusionTarget();
+// "Never share this email" in the panel, and "Allow sharing" on the Selected row, are the same switch.
+async function toggleExclusion(target) {
   if (!target || request || attachmentRequest) return;
   const operation = new AbortController();
   attachmentRequest = operation;
@@ -962,7 +997,8 @@ excludeAttachment.addEventListener("click", async () => {
     }
   }
   if (restored && followedEmail) attachContext(followedEmail);
-});
+}
+excludeAttachment.addEventListener("click", () => toggleExclusion(exclusionTarget()));
 
 newChat.addEventListener("click", () => {
   if (applyingAction) return;
@@ -1352,7 +1388,11 @@ function renderQuickActions() {
   const signature = actions.map(action => action.id).join("|");
   if (quickActions.dataset.signature === signature) return;
   quickActions.dataset.signature = signature;
-  quickActions.replaceChildren(...actions.map(action => chip(action.label, () => runQuickAction(action))));
+  quickActions.replaceChildren(...actions.map(action => {
+    const button = chip(action.label, () => runQuickAction(action));
+    if (action.title) button.title = action.title;
+    return button;
+  }));
 }
 
 // The activity bar shows that the assistant is working, which step it is on, and for how long. It appears only after
@@ -1429,6 +1469,7 @@ window.addEventListener("resize", () => {
   resizePrompt();
   if (indexPanel.matches(":popover-open")) placeIndexPanel();
   if (moreMenu.matches(":popover-open")) placeMoreMenu();
+  if (contextPanel.matches(":popover-open")) placeContextPanel();
 });
 send.addEventListener("click", () => {
   if (request && !applyingAction) {
@@ -1449,7 +1490,10 @@ prompt.addEventListener("keydown", event => {
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
     event.preventDefault();
-    if (moreMenu.matches(":popover-open")) {
+    if (contextPanel.matches(":popover-open")) {
+      contextPanel.hidePopover();
+      usingButton.focus();
+    } else if (moreMenu.matches(":popover-open")) {
       moreMenu.hidePopover();
       moreButton.focus();
     } else if (indexPanel.matches(":popover-open")) {
