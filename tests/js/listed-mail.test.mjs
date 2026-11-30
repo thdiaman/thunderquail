@@ -3,8 +3,8 @@ import { describe, test } from "node:test";
 
 import { citedNumbers } from "../../extension/citations.mjs";
 import {
-  compressNumbers, describeMarkAction, listedRowText, listedText, markListedTool, parseMarkArguments, senderName,
-  shareListedTool
+  PAGE_CHARS, compressNumbers, describeMarkAction, listedPage, listedRowText, listedText, markListedTool, parseMarkArguments,
+  readListedTool, senderName
 } from "../../extension/listed-mail.mjs";
 
 const rows = Array.from({ length: 10 }, (_, index) => ({
@@ -28,6 +28,44 @@ describe("the list the assistant reads", () => {
     assert.equal(result.omitted, 2);
     const numbers = result.text.split("\n").map(line => Number(line.match(/^\[(\d+)\]/)[1]));
     assert.deepEqual(numbers, [1, 3, 5, 6, 7, 8, 9, 10]);
+    assert.deepEqual(result.lines.map(line => line.number), numbers);
+  });
+
+  test("a long list comes in pages that together hold every email exactly once", () => {
+    const many = Array.from({ length: 1000 }, (_, index) => ({ ...rows[0], identity: `n${index}`, subject: `Subject ${index + 1} ${"y".repeat(60)}` }));
+    const { lines } = listedText(many);
+    const seen = [];
+    let from = 1;
+    let pages = 0;
+    for (;;) {
+      const page = listedPage(lines, from);
+      pages++;
+      assert.ok(page.text.length <= PAGE_CHARS, `page ${pages} has ${page.text.length} characters`);
+      assert.equal(page.from, from);
+      seen.push(...page.text.split("\n").map(line => Number(line.match(/^\[(\d+)\]/)[1])));
+      if (!page.nextFrom) break;
+      assert.equal(page.nextFrom, page.to + 1);
+      from = page.nextFrom;
+    }
+    assert.ok(pages > 1);
+    assert.deepEqual(seen, Array.from({ length: 1000 }, (_, index) => index + 1));
+  });
+
+  test("a short list is one page with nothing after it, and a page can start in the middle", () => {
+    const { lines } = listedText(rows);
+    const whole = listedPage(lines);
+    assert.equal(whole.count, 10);
+    assert.equal(whole.nextFrom, undefined);
+    const middle = listedPage(lines, 7);
+    assert.deepEqual([middle.from, middle.to, middle.count], [7, 10, 4]);
+    assert.equal(listedPage(lines, 99).count, 0);
+  });
+
+  test("a page always holds at least one email, however small the limit", () => {
+    const { lines } = listedText(rows);
+    const page = listedPage(lines, 1, 5);
+    assert.equal(page.count, 1);
+    assert.equal(page.nextFrom, 2);
   });
 
   test("long subjects are shortened and credentials can be masked", () => {
@@ -37,8 +75,9 @@ describe("the list the assistant reads", () => {
   });
 
   test("the two tools have the expected shape", () => {
-    assert.equal(shareListedTool.function.name, "share_listed_emails");
-    assert.deepEqual(shareListedTool.function.parameters.properties, {});
+    assert.equal(readListedTool.function.name, "read_listed_emails");
+    assert.deepEqual(Object.keys(readListedTool.function.parameters.properties), ["from"]);
+    assert.equal(readListedTool.function.parameters.required, undefined);
     assert.equal(markListedTool.function.name, "mark_listed_mail");
     assert.deepEqual(markListedTool.function.parameters.required, ["read"]);
     assert.equal(markListedTool.function.parameters.properties.numbers.type, "array");

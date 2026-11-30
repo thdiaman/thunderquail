@@ -44,6 +44,14 @@
           </div>
           <label class="settings-checkbox"><input id="auto_attach_email" name="auto_attach_email" type="checkbox"> Auto-attach selected email on new chat</label>
           <div class="settings-group">
+            <h2>Conversation</h2>
+            <div class="settings-field">
+              <label for="history_turns">Earlier exchanges the assistant sees</label>
+              <input id="history_turns" name="history_turns" type="number" min="0" max="20" step="1" required aria-describedby="history-hint">
+              <small id="history-hint">With each message, the assistant is sent this many earlier question-and-answer pairs from the current chat. Use 0 to send none. Older long answers are shortened. Fewer is faster, and lasting preferences belong in Memory. New chat starts the count again.</small>
+            </div>
+          </div>
+          <div class="settings-group">
             <h2>Memory</h2>
             <div class="settings-field">
               <label for="assistant_memory">What the assistant should remember</label>

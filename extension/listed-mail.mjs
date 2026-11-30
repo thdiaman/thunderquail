@@ -6,13 +6,20 @@
 
 const SUBJECT_LIMIT = 120;
 const SENDER_LIMIT = 60;
+export const PAGE_CHARS = 28_000;
 
-export const shareListedTool = {
+export const readListedTool = {
   type: "function",
   function: {
-    name: "share_listed_emails",
-    description: "Ask the user to share the subjects, senders and dates of the numbered email list on their screen with you. Call it when you need to read the list to answer, for example to judge which emails matter. The user must approve, and no email text is shared.",
-    parameters: { type: "object", properties: {}, additionalProperties: false }
+    name: "read_listed_emails",
+    description: "Read the numbered email list on the user's screen: the subject, sender and date of each email, without any email text. The first time, the user is asked to approve sharing it. A long list comes in pages: use from to continue where the last page ended.",
+    parameters: {
+      type: "object",
+      properties: {
+        from: { type: "integer", description: "The list number to start from. Leave out for the first page." }
+      },
+      additionalProperties: false
+    }
   }
 };
 
@@ -48,16 +55,37 @@ export function listedRowText(row, number, redact = text => text) {
 /**
  * The text the assistant is given once the user approves. Emails excluded with "Never share", and emails without a
  * stable ID (which cannot be checked against the exclusions), are left out. They keep their numbers.
- * @returns {{text: string, count: number, omitted: number}}
+ * @returns {{text: string, count: number, omitted: number, lines: {number: number, text: string}[]}}
  */
 export function listedText(rows, { excluded = new Map(), redact } = {}) {
   const lines = [];
   let omitted = 0;
   for (const [index, row] of rows.entries()) {
     if (!row.identity || excluded.has(row.identity)) omitted++;
-    else lines.push(listedRowText(row, index + 1, redact));
+    else lines.push({ number: index + 1, text: listedRowText(row, index + 1, redact) });
   }
-  return { text: lines.join("\n"), count: lines.length, omitted };
+  return { text: lines.map(line => line.text).join("\n"), count: lines.length, omitted, lines };
+}
+
+/**
+ * One page of the list, so that a list of thousands of emails never makes one huge message. A page starts at list number
+ * `from` and holds as many lines as fit in `maxChars` (at least one).
+ * @returns {{text: string, from: number, to: number, count: number, nextFrom?: number}}
+ */
+export function listedPage(lines, from = 1, maxChars = PAGE_CHARS) {
+  const rest = lines.filter(line => line.number >= from);
+  const page = [];
+  let size = 0;
+  for (const line of rest) {
+    if (page.length && size + line.text.length + 1 > maxChars) break;
+    page.push(line);
+    size += line.text.length + 1;
+  }
+  const next = rest[page.length];
+  return {
+    text: page.map(line => line.text).join("\n"), count: page.length,
+    from: page[0]?.number ?? from, to: page.at(-1)?.number ?? from, ...(next && { nextFrom: next.number })
+  };
 }
 
 /** "1–5, 8, 10–12" for a sorted list of numbers. */
