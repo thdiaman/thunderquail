@@ -120,6 +120,7 @@ this.quailOverlay = class extends ExtensionCommon.ExtensionAPI {
     const icon = element("img");
     icon.src = extension.baseURI.resolve("overlay/quail.svg");
     icon.alt = "";
+    icon.style.transform = "scaleX(-1)";
     icon.width = 28;
     icon.height = 28;
     launcher.append(icon);

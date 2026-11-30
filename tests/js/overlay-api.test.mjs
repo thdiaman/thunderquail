@@ -27,6 +27,10 @@ test("rotation moves a copy, because moveTo changes the file object it is called
   assert.doesNotMatch(source, /[^.]file\.moveTo\(/);
 });
 
+test("the launcher icon is mirrored horizontally", () => {
+  assert.match(read("implementation.js"), /icon\.style\.transform = "scaleX\(-1\)"/);
+});
+
 test("a log read tolerates a tail that starts inside a multi-byte character", () => {
   const source = read("implementation.js");
   assert.match(source, /DEFAULT_REPLACEMENT_CHARACTER/);
