@@ -8,6 +8,7 @@
   window.__data = data;
   window.__llmCalls = [];
   window.__opened = [];
+  window.__updated = [];
   window.__selected = null;
   window.__log = [];
   window.__logCleared = 0;
@@ -15,8 +16,9 @@
   window.__saved = null;
   Object.defineProperty(navigator, "clipboard", { value: { writeText: async text => { window.__clipboard.push(text); } } });
   // A saved file is an anchor with a download name. Capture it instead of opening a dialog.
+  const originalAnchorClick = HTMLAnchorElement.prototype.click;
   HTMLAnchorElement.prototype.click = function () {
-    if (!this.download) return;
+    if (!this.download) return originalAnchorClick.call(this);
     fetch(this.href).then(response => response.text()).then(text => { window.__saved = { name: this.download, text }; });
   };
 
@@ -107,6 +109,12 @@
       continueList: async id => { const list = lists.get(id); return page(list.found, list.offset); },
       abortList: async id => { lists.delete(id); },
       listInlineTextParts: async id => [{ contentType: "text/plain", content: data.messages.find(message => message.id === id).body }],
+      update: async (id, properties) => {
+        const message = data.messages.find(item => item.id === id);
+        if (!message) throw new Error(`Message not found: ${id}`);
+        Object.assign(message, properties);
+        window.__updated.push({ id, ...properties });
+      },
       move: async () => {}
     },
     compose: { getComposeDetails: async () => ({ identityId: "id1" }) }, scripting: { executeScript: async () => [] }, permissions: { request: async () => true }
@@ -129,10 +137,21 @@
     const messages = body.messages;
     const system = typeof messages[0].content === "string" ? messages[0].content : "";
     const last = messages.at(-1);
-    const record = { system: system.slice(0, 60), role: last.role, tools: (body.tools ?? []).map(tool => tool.function.name),
-      last: typeof last.content === "string" ? last.content.slice(0, 4000) : "" };
+    const names = (body.tools ?? []).map(tool => tool.function.name);
+    const record = {
+      system: system.slice(0, 60), role: last.role, tools: names, roles: messages.map(item => item.role),
+      last: typeof last.content === "string" ? last.content.slice(0, 4000) : "",
+      hasListContext: messages.some(item => item.role === "user" && typeof item.content === "string" && item.content.includes('"listed_emails"')),
+      systemText: system
+    };
     let payload;
     try { payload = JSON.parse(last.content); } catch { payload = null; }
+    const asked = [...messages].reverse().find(item => item.role === "user" && !String(item.content).includes('"listed_emails"'));
+    let question = "";
+    if (asked) {
+      try { question = String(JSON.parse(asked.content).request ?? asked.content); } catch { question = String(asked.content); }
+    }
+    const call = (name, args) => ({ name, arguments: JSON.stringify(args) });
     let text = "Hello.";
     let tool;
     if (system.startsWith("Summarize each supplied email")) {
@@ -144,16 +163,39 @@
       record.refs = payload.excerpts.map(item => item.reference);
       text = `Digest of ${payload.excerpts.length} emails`;
     } else if (last.role === "tool") {
-      text = "Found it: see [Mail 1].";
+      let result = {};
+      try { result = JSON.parse(last.content); } catch { /* A plain text result. */ }
+      if (result.status === "list_shown_to_user") {
+        if (/not important|unimportant|which of these/i.test(question) && names.includes("share_listed_emails")) tool = call("share_listed_emails", {});
+        else text = "Here is your list.";
+      } else if (result.listed_emails) {
+        text = "These look unimportant: [3], [5] and [62]. I can mark them as read if you like.";
+      } else if (result.status === "sharing_declined") {
+        text = "Understood, I will not read the list.";
+      } else {
+        text = "Found it: see [Mail 1].";
+      }
     } else {
-      const question = String(payload?.request ?? last.content);
-      const names = record.tools;
-      if (/invoice/i.test(question) && names.includes("search_mail")) tool = { name: "search_mail", arguments: JSON.stringify({ query: "invoice" }) };
-      else if (/what'?s new|unread/i.test(question) && names.includes("list_new_mail")) tool = { name: "list_new_mail", arguments: JSON.stringify({ unread: true }) };
+      const hasList = system.includes("numbered list of");
+      if (/not important|unimportant|which of these/i.test(question) && !/mark/i.test(question)) {
+        if (!hasList && names.includes("list_new_mail")) tool = call("list_new_mail", { unread: true });
+        else if (hasList && names.includes("share_listed_emails")) tool = call("share_listed_emails", {});
+        else if (hasList && record.hasListContext) text = "These look unimportant: [3], [5] and [62].";
+      } else if (/mark/i.test(question) && names.includes("mark_listed_mail")) {
+        tool = /\ball\b/i.test(question) ? call("mark_listed_mail", { all: true, read: true }) : call("mark_listed_mail", { numbers: [3, 5, 62], read: true });
+      } else if (/mark/i.test(question)) {
+        text = "I cannot mark mail without a list on screen.";
+      } else if (/format test/i.test(question)) {
+        text = "## Summary\n\nThis is **bold** and a [link](https://example.com).\n\n- first point\n- second point\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
+      } else if (/invoice/i.test(question) && names.includes("search_mail")) {
+        tool = call("search_mail", { query: "invoice" });
+      } else if (/what'?s new|unread/i.test(question) && names.includes("list_new_mail")) {
+        tool = call("list_new_mail", { unread: true });
+      }
     }
     window.__llmCalls.push(record);
     if (tool) {
-      return sse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: "call1", type: "function", function: tool }] } }] },
+      return sse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: `call${window.__llmCalls.length}`, type: "function", function: tool }] } }] },
         { choices: [{ delta: {}, finish_reason: "tool_calls" }] }, "[DONE]"]);
     }
     return sse([{ choices: [{ delta: { content: text } }] }, { choices: [{ delta: {}, finish_reason: "stop" }] }, "[DONE]"]);

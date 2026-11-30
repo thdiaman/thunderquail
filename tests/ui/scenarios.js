@@ -58,14 +58,14 @@
     async whatsnew() {
       await waitFor(() => actions().includes("What's new?"), "action row");
       button("What's new?").click();
-      await waitFor(() => $(".mail-results"), "card");
-      const note = $(".reply-result").textContent;
+      await waitFor(() => $(".mail-list"), "card");
+      const note = $(".mail-card-head span").textContent;
       check("counts every unread email", /^62 unread emails in 1 folder/.test(note), note);
-      check("lists 20 and offers all", $(".mail-results").children.length === 20 && button("Show all 62"));
-      check("offers to narrow a large result", button("Last 24 hours") && button("Last 7 days"));
+      check("the list holds every email, with no show-all step", $(".mail-list").children.length === 62 && !button("Show all"), $(".mail-list").children.length);
+      check("every email is a link", $(".mail-list").querySelectorAll("a.mail-subject").length === 62);
+      check("the list scrolls inside its own box", getComputedStyle($(".mail-list")).overflowY === "auto" && $(".mail-list").clientHeight < $(".mail-list").scrollHeight);
+      check("card buttons use the quiet Copy style", ["Copy list", "Summarize all 62", "Last 24 hours", "Last 7 days"].every(label => button(label)?.closest("footer.message-actions")));
       check("discloses what is shared", document.body.textContent.includes("Summarizing shares each email"));
-      button("Show all 62").click();
-      check("show all lists everything", $(".mail-results").children.length === 62, $(".mail-results").children.length);
       button("Summarize all 62").click();
       await waitFor(() => document.body.textContent.includes("Covered 62 of 62"), "digest", 40000);
       const calls = window.__llmCalls;
@@ -83,9 +83,9 @@
       button("What's new?").click();
       await waitFor(() => button("Last 7 days"), "narrowing chip");
       button("Last 7 days").click();
-      await waitFor(() => /unread emails since/.test($(".reply-result").textContent), "narrowed card");
-      const count = Number($(".reply-result").textContent.match(/^(\d+)/)[1]);
-      check("fewer emails after narrowing", count > 0 && count < 62, $(".reply-result").textContent);
+      await waitFor(() => /unread emails since/.test($(".mail-card-head span").textContent), "narrowed card");
+      const count = Number($(".mail-card-head span").textContent.match(/^(\d+)/)[1]);
+      check("fewer emails after narrowing", count > 0 && count < 62, $(".mail-card-head span").textContent);
       check("one card, reused", document.querySelectorAll(".assistant-turn").length === 1);
     },
 
@@ -114,8 +114,8 @@
       button("Summarize").click();
       await waitFor(() => same(actions(), ["Draft a reply", "Find related emails"]), `summary follow-ups (now ${actions()})`);
       button("Find related emails").click();
-      await waitFor(() => $(".mail-results"), "related results");
-      const titles = texts(document.querySelectorAll(".mail-results button"));
+      await waitFor(() => $(".mail-list"), "related results");
+      const titles = texts(document.querySelectorAll(".mail-list a.mail-subject"));
       check("related mail includes new mail the index lacks", titles.some(title => title.includes("Invoice reminder")), titles);
       check("the email itself is not listed", !titles.some(title => title === "Invoice for the garden project"), titles);
     },
@@ -172,7 +172,7 @@
       check("no regenerate, edit or debug action", ![...document.querySelectorAll("button")].some(item => /regenerate|edit|debug info/i.test(item.textContent)));
 
       button("What's new?").click();
-      await waitFor(() => $(".mail-results"), "card");
+      await waitFor(() => $(".mail-list"), "card");
       const copyList = button("Copy list");
       check("the What's new card has Copy list", !!copyList);
       copyList.click();
@@ -293,6 +293,106 @@
       $("#debug_log").value = "off";
       $("#debug_log").dispatchEvent(new Event("change"));
       await waitFor(() => $("#debug-log-status").textContent === "Debug log turned off.", "turned off");
+    },
+
+    async listflow() {
+      await waitFor(() => actions().includes("What's new?"), "action row");
+      button("What's new?").click();
+      await waitFor(() => $(".mail-list"), "card");
+      ask("Which of these emails seem not important?");
+      await waitFor(() => !$("#confirm-sharing").hidden, "approval to share the list");
+      check("asks before sharing the list", $("#sharing-title").textContent === "Share the email list?", $("#sharing-title").textContent);
+      const preview = $("#sharing-preview").textContent;
+      check("preview is the whole list, numbered as on screen", preview.split("\n").length === 62 && preview.includes("[62] ") && preview.includes("[1] "), preview.split("\n").length);
+      check("preview has no email text", !preview.includes("450 euros") && !preview.includes("news digest number"));
+      $("#allow-sharing").click();
+      await waitFor(() => document.body.textContent.includes("These look unimportant"), "answer");
+      const links = [...document.querySelectorAll(".assistant-turn a.citation")];
+      check("citations became links", same(links.map(link => link.textContent), ["3", "5", "62"]), links.map(link => link.textContent));
+      links[0].click();
+      await waitFor(() => window.__opened.length, "citation opened");
+      const rowSubject = $(".mail-row[data-n='3'] a.mail-subject").textContent;
+      const expected = window.__data.messages.find(item => item.subject === rowSubject);
+      check("a citation opens exactly the email shown at that number", window.__opened.at(-1).messageId === expected.id, `${rowSubject} -> ${JSON.stringify(window.__opened.at(-1))}`);
+
+      ask("Mark the unimportant ones as read");
+      await waitFor(() => !$("#confirm-mailbox").hidden, "confirmation");
+      const description = $("#mailbox-description").textContent;
+      const lines = description.split("\n");
+      check("names exactly the three emails", lines[0] === "Mark 3 emails as read:" && lines.length === 4 && lines[1].startsWith("• [3] ") && lines[3].startsWith("• [62] "), description);
+      check("says how many of the list it changes", /3 of the 62 listed emails \(3, 5, 62\)/.test($("#mailbox-warning").textContent), $("#mailbox-warning").textContent);
+      const second = window.__llmCalls.filter(call => call.system.startsWith("You are a Thunderbird assistant")).at(-1);
+      check("the shared list stays in the conversation", second.hasListContext && second.roles.filter(role => role === "user").length >= 3, second.roles);
+      check("nothing changed before confirming", window.__updated.length === 0);
+      $("#apply-action").click();
+      await waitFor(() => document.body.textContent.includes("Marked 3 emails as read."), "result");
+      check("only those three changed", window.__updated.length === 3 && same(window.__updated.map(item => item.read), [true, true, true]), window.__updated);
+      check("the rows on screen are read now", [3, 5, 62].every(n => !$(`.mail-row[data-n='${n}']`).classList.contains("is-unread")) && $(".mail-row[data-n='4']").classList.contains("is-unread"));
+
+      ask("Mark them all as read");
+      await waitFor(() => !$("#confirm-mailbox").hidden && $("#mailbox-description").textContent.startsWith("Mark 59"), "second confirmation");
+      check("lists the 59 that are still unread, not the 3 already done", $("#mailbox-description").textContent.split("\n").length === 60, $("#mailbox-description").textContent.split("\n").length);
+      check("the description box scrolls", getComputedStyle($("#mailbox-description")).overflowY === "auto");
+      $("#apply-action").click();
+      await waitFor(() => document.body.textContent.includes("Marked 59 emails as read."), "all marked");
+      check("every email is read now", window.__updated.length === 62 && ![...document.querySelectorAll(".mail-row")].some(row => row.classList.contains("is-unread")));
+    },
+
+    async listunseen() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      ask("Which of these emails seem not important?");
+      await waitFor(() => !$("#confirm-sharing").hidden, "approval to share the list");
+      check("the list was built for the question", !!$(".mail-list") && $(".mail-list").children.length === 62);
+      $("#allow-sharing").click();
+      await waitFor(() => document.body.textContent.includes("These look unimportant"), "answer");
+      check("no more than the expected model calls", window.__llmCalls.filter(call => call.system.startsWith("You are a Thunderbird assistant")).length === 3,
+        window.__llmCalls.map(call => call.role).join(","));
+      check("the answer sits in its own bubble below the list", document.querySelectorAll(".assistant-turn").length === 2);
+    },
+
+    async declined() {
+      await waitFor(() => actions().includes("What's new?"), "action row");
+      button("What's new?").click();
+      await waitFor(() => $(".mail-list"), "card");
+      ask("Which of these emails seem not important?");
+      await waitFor(() => !$("#confirm-sharing").hidden, "approval");
+      $("#skip-sharing").click();
+      await waitFor(() => document.body.textContent.includes("I will not read the list"), "answer");
+      ask("Which of these emails seem not important?");
+      await waitFor(() => !$("#confirm-sharing").hidden, "asked again, because nothing was shared");
+      check("asks again instead of assuming", true);
+      $("#skip-sharing").click();
+    },
+
+    async markcancel() {
+      await waitFor(() => actions().includes("What's new?"), "action row");
+      button("What's new?").click();
+      await waitFor(() => $(".mail-list"), "card");
+      ask("Mark the unimportant ones as read");
+      await waitFor(() => !$("#confirm-mailbox").hidden, "confirmation");
+      $("#cancel-action").click();
+      await waitFor(() => document.body.textContent.includes("Mailbox action canceled."), "canceled");
+      check("nothing changed", window.__updated.length === 0 && $(".mail-row[data-n='3']").classList.contains("is-unread"));
+    },
+
+    async marknolist() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      ask("Mark the unimportant ones as read");
+      await waitFor(() => document.body.textContent.includes("without a list on screen"), "honest answer");
+      check("no tool for changing mail was offered without a list", !window.__llmCalls.at(-1).tools.includes("mark_listed_mail"), window.__llmCalls.at(-1).tools);
+    },
+
+    async markdown() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      ask("format test");
+      await waitFor(() => document.body.textContent.includes("first point"), "answer");
+      const body = $(".assistant-turn .message-body");
+      check("heading, bold, list and table are rendered", body.querySelector("h2") && body.querySelector("strong") && body.querySelectorAll("li").length === 2 && body.querySelector("table"), body.innerHTML.slice(0, 200));
+      const link = body.querySelector("a");
+      check("links open outside, safely", link?.target === "_blank" && /noopener/.test(link.rel));
+      check("no raw Markdown is left on screen", !/\*\*|\| a \||## /.test(body.textContent), body.textContent);
+      const sizes = [getComputedStyle(body.querySelector("h2")).fontSize, getComputedStyle(body.querySelector("p")).fontSize];
+      check("the heading is styled as a heading", parseFloat(sizes[0]) > parseFloat(sizes[1]), sizes.join(" vs "));
     },
 
     async notsetup() {

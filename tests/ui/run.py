@@ -26,6 +26,8 @@ SCENARIOS = {
     "email": "cport=49998", "offline": "cport=49997", "notsetup": "cport=none", "measure": "cport=49998",
     "copy": "cport=49998", "debugoff": "cport=49998", "debugmeta": "cport=49998&debug=metadata",
     "debugcontent": "cport=49998&debug=content", "debuglive": "cport=49998", "settingsdebug": "cport=49998",
+    "listflow": "cport=49998", "listunseen": "cport=49998", "declined": "cport=49998", "markcancel": "cport=49998",
+    "marknolist": "cport=49998", "markdown": "cport=49998",
     "composeEmpty": "page=compose&tabtype=messageCompose", "composeSelection": "page=compose&tabtype=messageCompose&sel=1",
 }
 wanted = sys.argv[1:] or list(SCENARIOS)

@@ -150,6 +150,7 @@ try:
         check("version matches the manifest", info["version"] == manifest["version"], info["version"])
         check("background script is running", info["hasBackground"] and info["backgroundState"] == "running", info)
         check("alarms permission granted", "alarms" in info["permissions"], info["permissions"])
+        check("messagesUpdate permission granted (marking mail as read)", "messagesUpdate" in info["permissions"], info["permissions"])
 finally:
     stop(process)
 
