@@ -194,7 +194,7 @@ def _commit(db, table, rows, checkpoint, mailboxes, embedder, durable, progress,
         raise
 
 
-def _update_index(db, paths, embedder, rebuild, report, durable, labels, observer):
+def _update_index(db, paths, embedder, rebuild, report, durable, labels, observer, full_check=False):
     started_at = _now()
     try:
         table = db.open_table(TABLE_NAME)
@@ -262,6 +262,7 @@ def _update_index(db, paths, embedder, rebuild, report, durable, labels, observe
                     mailbox_key = _hash(str(path))
                     update = plan_mailbox_update(
                         path, stamp, old_mailboxes.get(str(path)), on_position=on_position, on_phase=on_phase,
+                        full_check=full_check,
                         load_existing=(lambda: _existing_message_rows(table, mailbox_key)) if table is not None else None,
                     )
                     update.checkpoint["scanned_at"] = started_at
@@ -323,7 +324,7 @@ def acquire_index_lock(db_dir):
     return lock
 
 
-def run_update(db_dir, paths, embedder, *, rebuild=False, report=None, labels=None, observer=None):
+def run_update(db_dir, paths, embedder, *, rebuild=False, report=None, labels=None, observer=None, full_check=False):
     """Update the index. The caller must hold the index lock (see acquire_index_lock)."""
     cache_key = _hash(json.dumps([embedder.identity, rebuild]))
     cache_path = db_dir / f".pending-embeddings-{cache_key}.sqlite"
@@ -331,18 +332,18 @@ def run_update(db_dir, paths, embedder, *, rebuild=False, report=None, labels=No
     try:
         db = lancedb.connect(str(db_dir))
         table = _update_index(db, paths, embedder, rebuild, report, durable, labels or {},
-                              observer or IndexObserver())
+                              observer or IndexObserver(), full_check)
     finally:
         durable.close()
     cache_path.unlink(missing_ok=True)
     return table
 
 
-def build_index(db_dir, paths, embedder, *, rebuild=False, report=None, labels=None, observer=None):
+def build_index(db_dir, paths, embedder, *, rebuild=False, report=None, labels=None, observer=None, full_check=False):
     lock = acquire_index_lock(db_dir)
     try:
         return run_update(db_dir, paths, embedder, rebuild=rebuild, report=report, labels=labels,
-                          observer=observer)
+                          observer=observer, full_check=full_check)
     finally:
         lock.release()
 

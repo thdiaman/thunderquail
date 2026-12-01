@@ -30,13 +30,14 @@ class IndexService(IndexObserver):
     """Keeps the index current in a background thread while answering searches from committed data."""
 
     def __init__(self, db_dir, discovery, embedder_factory, *, refresh=None, poll_seconds=DEFAULT_POLL_SECONDS,
-                 rebuild=False, report=print):
+                 rebuild=False, verify_first=False, report=print):
         """`discovery` is (mailboxes, warnings, labels). `refresh`, if given, returns a new discovery."""
         self._db_dir = db_dir
         self._refresh = refresh
         self._embedder_factory = embedder_factory
         self._poll_seconds = poll_seconds
         self._rebuild = rebuild
+        self._full_check = verify_first
         self._report = report
         self._lock = threading.RLock()
         self._wake = threading.Event()
@@ -137,8 +138,9 @@ class IndexService(IndexObserver):
                 labels = dict(self._labels)
             paths = list(dict.fromkeys(mailbox.path for mailbox in mailboxes))
             run_update(self._db_dir, paths, self._embedder, rebuild=self._rebuild, report=self._report,
-                       labels=labels, observer=self)
+                       labels=labels, observer=self, full_check=self._full_check)
             self._rebuild = False
+            self._full_check = False
         except Exception as error:
             self._report("Index update failed: " + (str(error) or type(error).__name__))
             if not isinstance(error, (OSError, ValueError, RuntimeError)):

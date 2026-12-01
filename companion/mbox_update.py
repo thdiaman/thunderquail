@@ -15,6 +15,8 @@ from .progress import size_label
 BLOCK_SIZE = 1024 * 1024
 MAX_TARGET_BYTES = 64 * BLOCK_SIZE
 MAX_TARGET_DELETIONS = 4096
+# A quick check reads the first block and this many blocks at the end of the old mailbox, plus the appended bytes.
+VERIFY_TAIL_BLOCKS = 4
 
 
 @dataclass
@@ -141,25 +143,41 @@ def _full_update(path, expected, on_position):
     return MailboxUpdate(checkpoint, rows(), replace=True)
 
 
-def _compare_blocks(path, expected, old_size, old_blocks, on_position):
+def _blocks_to_verify(old_size, new_size, old_blocks, full_check):
+    count = -(-new_size // BLOCK_SIZE)
+    old_count = -(-old_size // BLOCK_SIZE)
+    if full_check or len(old_blocks) != old_count:
+        return count, range(count)
+    # Thunderbird appends new mail and rewrites flags in place near recent messages. Checking the start of the file
+    # and its end catches a replaced or compacted mailbox without reading gigabytes on every poll.
+    return count, sorted({0, *range(max(0, old_count - VERIFY_TAIL_BLOCKS), count)}) if count else []
+
+
+def _compare_blocks(path, expected, old_size, old_blocks, on_position, full_check=True):
+    """Return the block digests of the new file and the indices of old blocks whose bytes changed.
+
+    A quick check hashes only the first block, the last blocks of the old file and everything appended. The digests
+    of the blocks in between are kept from the checkpoint."""
+    count, verify = _blocks_to_verify(old_size, expected[2], old_blocks, full_check)
+    blocks = list(old_blocks[:count]) + [None] * max(0, count - len(old_blocks))
     changed = set()
-    blocks = []
     with path.open("rb") as source:
         if fingerprint(os.fstat(source.fileno())) != expected:
             raise MailboxChanged(f"Mailbox changed before reading: {path}")
-        for offset in range(0, expected[2], BLOCK_SIZE):
+        for index in verify:
+            offset = index * BLOCK_SIZE
             length = min(BLOCK_SIZE, expected[2] - offset)
+            source.seek(offset)
             data = source.read(length)
             if len(data) != length:
                 raise MailboxChanged(f"Mailbox changed during indexing: {path}")
             digest = sha256(data).hexdigest()
-            index = len(blocks)
-            blocks.append(digest)
             if offset < old_size:
                 prefix = old_size - offset
                 old_digest = sha256(data[:prefix]).hexdigest() if prefix < length else digest
                 if old_digest != old_blocks[index]:
                     changed.add(index)
+            blocks[index] = digest
             if on_position is not None:
                 on_position(offset + length)
         if fingerprint(os.fstat(source.fileno())) != expected:
@@ -216,7 +234,7 @@ def _reconcile_rewritten_file(path, expected, previous, on_position, on_phase):
     return _reconciled_update(expected, hashes.finish(), records, existing, additions)
 
 
-def _partial_update(path, expected, previous, on_position, on_phase):
+def _partial_update(path, expected, previous, on_position, on_phase, full_check):
     old = previous["fingerprint"]
     old_size = old[2]
     new_size = expected[2]
@@ -225,8 +243,8 @@ def _partial_update(path, expected, previous, on_position, on_phase):
         return None  # A partial scan requires known coverage from the start of the file.
 
     if on_phase is not None:
-        on_phase("Verifying previously indexed bytes")
-    blocks, changed = _compare_blocks(path, expected, old_size, previous["blocks"], on_position)
+        on_phase("Verifying previously indexed bytes" if full_check else "Checking the start and end of the mailbox")
+    blocks, changed = _compare_blocks(path, expected, old_size, previous["blocks"], on_position, full_check)
     if not changed:
         update = _append_update(path, expected, old_size, records, blocks)
         if update is not None and on_phase is not None:
@@ -277,7 +295,8 @@ def _partial_update(path, expected, previous, on_position, on_phase):
     return _reconciled_update(expected, blocks, current, existing, additions)
 
 
-def plan_mailbox_update(path, expected, previous, *, on_position=None, on_phase=None, load_existing=None):
+def plan_mailbox_update(path, expected, previous, *, on_position=None, on_phase=None, load_existing=None,
+                        full_check=False):
     old = saved_fingerprint(previous)
     if previous is None:
         reason = "Scanning mailbox and recording message offsets"
@@ -300,7 +319,7 @@ def plan_mailbox_update(path, expected, previous, *, on_position=None, on_phase=
             on_position(0)
         reason = "Mailbox replaced or shortened; rescanning"
     else:
-        update = _partial_update(path, expected, previous, on_position, on_phase)
+        update = _partial_update(path, expected, previous, on_position, on_phase, full_check)
         if update is not None:
             return update
         if on_position is not None:

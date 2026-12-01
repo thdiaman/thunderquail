@@ -137,6 +137,9 @@ def main():
                         help="How often to check the mailboxes for new mail; 0 disables polling "
                              "(default: %(default)s).")
     parser.add_argument("--rebuild", action="store_true", help="Re-embed all configured mailboxes.")
+    parser.add_argument("--verify", action="store_true",
+                        help="In the first scan, re-read every changed mailbox completely to verify it. "
+                             "Otherwise a scan reads only the start and end of a changed mailbox plus its new mail.")
     parser.add_argument("--embedding-model", default=DEFAULT_MODEL,
                         help=f"Hugging Face model ID (default: {DEFAULT_MODEL}).")
     parser.add_argument("--embedding-revision", help="Hugging Face model revision or commit.")
@@ -203,7 +206,7 @@ def main():
         print(f"Coverage: {len(discovery[1]):,} stores skipped. See Settings > Indexing > Index coverage.", flush=True)
     service = IndexService(
         db_dir, discovery, lambda: Embedder(args.embedding_model, args.embedding_revision),
-        refresh=refresh, poll_seconds=args.poll_seconds, rebuild=args.rebuild,
+        refresh=refresh, poll_seconds=args.poll_seconds, rebuild=args.rebuild, verify_first=args.verify,
         report=lambda line: print(line, flush=True),
     )
     app = create_app(service, token)
