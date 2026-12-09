@@ -208,8 +208,9 @@ def _update_index(db, paths, embedder, rebuild, report, durable, labels, observe
                   and previous.get("provider") == embedder.identity)
     old_mailboxes = previous.get("mailboxes", {}) if compatible else {}
     mailboxes = {path: fingerprint(path.stat()) for path in paths}
+    # A quick scan can save a matching fingerprint without checking every block.
     changed = {path: stamp for path, stamp in mailboxes.items()
-               if not isinstance(old_mailboxes.get(str(path)), dict)
+               if full_check or not isinstance(old_mailboxes.get(str(path)), dict)
                or list(stamp) != saved_fingerprint(old_mailboxes[str(path)])}
     removed = old_mailboxes.keys() - {str(path) for path in mailboxes}
     observer.plan(table, compatible, list(changed), [path for path in mailboxes if path not in changed],
@@ -227,6 +228,8 @@ def _update_index(db, paths, embedder, rebuild, report, durable, labels, observe
             mode = "Rebuilding the email index"
         elif any(isinstance(old_mailboxes.get(str(path)), list) for path in changed):
             mode = "Upgrading index checkpoints; existing embeddings can be reused"
+        elif full_check:
+            mode = "Verifying the email index"
         else:
             mode = "Updating the email index"
         progress = IndexProgress(report, mailboxes=len(changed), unchanged=len(mailboxes) - len(changed),

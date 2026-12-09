@@ -138,7 +138,7 @@ def main():
                              "(default: %(default)s).")
     parser.add_argument("--rebuild", action="store_true", help="Re-embed all configured mailboxes.")
     parser.add_argument("--verify", action="store_true",
-                        help="In the first scan, re-read every changed mailbox completely to verify it. "
+                        help="In the first scan, read every mailbox completely, even if its fingerprint matches. "
                              "Otherwise a scan reads only the start and end of a changed mailbox plus its new mail.")
     parser.add_argument("--embedding-model", default=DEFAULT_MODEL,
                         help=f"Hugging Face model ID (default: {DEFAULT_MODEL}).")

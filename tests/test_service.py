@@ -1,4 +1,5 @@
 import hashlib
+import os
 import re
 import shutil
 import tempfile
@@ -7,11 +8,15 @@ import time
 import unittest
 from pathlib import Path
 from time import monotonic
+from unittest import mock
 
 import numpy as np
 
+from companion import mbox_update
 from companion.__main__ import create_app
 from companion.embeddings import Embedder
+from companion.index import CHUNKS_ONLY, build_index, read_checkpoint
+from companion.mbox import fingerprint
 from companion.profile import Mailbox
 from companion.service import IndexService
 
@@ -138,6 +143,29 @@ class ServiceTests(unittest.TestCase):
             states.add(service.status()["state"])
             time.sleep(0.02)
         self.assertEqual(states, {"ready"})
+
+    def test_verify_repairs_a_middle_block_change_after_quick_scan(self):
+        db_dir = self.directory / "index"
+        messages = [message(number, f"Subject {number}", "Mail body " * 40) for number in range(1, 25)]
+        messages[11] = messages[11].replace("\n\n", "\nX-Mozilla-Status: 0000\n\n", 1)
+        original = "".join(messages).encode()
+        self.inbox.write_bytes(original)
+        with mock.patch.object(mbox_update, "BLOCK_SIZE", 512):
+            table = build_index(db_dir, [self.inbox], self.embedder)
+            self.assertEqual(table.count_rows(CHUNKS_ONLY), len(messages))
+
+            before = self.inbox.stat()
+            self.inbox.write_bytes(original.replace(b"X-Mozilla-Status: 0000", b"X-Mozilla-Status: 0008", 1))
+            os.utime(self.inbox, ns=(before.st_atime_ns, before.st_mtime_ns + 5_000_000_000))
+            deleted_message = "subject = 'Subject 12'"
+            table = build_index(db_dir, [self.inbox], self.embedder)
+            checkpoint = read_checkpoint(table)["mailboxes"][str(self.inbox)]
+            self.assertEqual(checkpoint["fingerprint"], list(fingerprint(self.inbox.stat())))
+            self.assertEqual(table.count_rows(deleted_message), 1)
+
+            table = build_index(db_dir, [self.inbox], self.embedder, full_check=True)
+            self.assertEqual(table.count_rows(deleted_message), 0)
+            self.assertEqual(table.count_rows(CHUNKS_ONLY), len(messages) - 1)
 
     def test_new_mail_makes_the_folder_pending_with_its_old_indexed_through_time(self):
         service = self.service()
