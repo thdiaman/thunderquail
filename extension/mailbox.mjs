@@ -45,7 +45,7 @@ export function collectToolDelta(calls, delta) {
   call.arguments += delta.function?.arguments ?? "";
 }
 
-async function selectedMessages(tabId) {
+export async function selectedMessages(tabId) {
   if (tabId === null) {
     return [];
   }
@@ -203,6 +203,22 @@ export async function planMailboxAction(call, context, junkOnly) {
       }
     }
   };
+}
+
+// Thunderbird can retain a cached header for the old ID after a move. Query the actual folder.
+export async function messageIsInFolder({ id, folderId, headerMessageId }, signal) {
+  let page = await browser.messages.query({ folderId, ...(headerMessageId && { headerMessageId }) });
+  try {
+    while (page) {
+      signal.throwIfAborted();
+      if (page.messages.some(message => message.id === id)) return true;
+      if (!page.id) return false;
+      page = await browser.messages.continueList(page.id);
+    }
+    return false;
+  } finally {
+    if (page?.id) await browser.messages.abortList(page.id).catch(() => {});
+  }
 }
 
 export async function refreshMailboxContext(context, call) {

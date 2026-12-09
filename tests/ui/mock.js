@@ -9,6 +9,7 @@
   window.__llmCalls = [];
   window.__opened = [];
   window.__updated = [];
+  window.__archived = [];
   window.__bodyReads = [];
   window.__selected = null;
   window.__log = [];
@@ -30,13 +31,17 @@
   const folderOf = id => data.folders.find(folder => folder.id === id);
   const header = message => ({
     id: message.id, headerMessageId: message.headerMessageId, subject: message.subject, author: message.author,
-    date: new Date(message.date), read: message.read, folder: { ...folderOf(message.folderId), isVirtual: false, isUnified: false },
+    date: new Date(message.date), read: message.read, flagged: Boolean(message.flagged), tags: message.tags ?? [],
+    folder: { ...folderOf(message.folderId), isVirtual: false, isUnified: false },
     recipients: ["me@example.com"], ccList: [], bccList: []
   });
   const matches = (message, query) => {
     const ids = query.folderId === undefined ? null : [].concat(query.folderId);
     if (ids && !ids.includes(message.folderId)) return false;
     if (query.read !== undefined && message.read !== query.read) return false;
+    if (query.flagged !== undefined && Boolean(message.flagged) !== query.flagged) return false;
+    if (query.headerMessageId !== undefined && message.headerMessageId !== query.headerMessageId) return false;
+    if (query.tags && !Object.keys(query.tags.tags).every(tag => message.tags?.includes(tag))) return false;
     const when = new Date(message.date);
     if (query.fromDate && !(when > query.fromDate)) return false;
     if (query.toDate && !(when < query.toDate)) return false;
@@ -105,7 +110,12 @@
     accounts: { list: async () => accounts, get: async id => accounts.find(account => account.id === id) },
     identities: { get: async () => ({ name: "Me" }) },
     messages: {
-      get: async id => header(data.messages.find(message => message.id === id)),
+      tags: { list: async () => [{ key: "$label1", tag: "Important" }, { key: "$label2", tag: "Work" }] },
+      get: async id => {
+        const message = data.messages.find(item => item.id === id);
+        if (!message) throw new Error(`Message not found: ${id}`);
+        return header(message);
+      },
       query: async query => page(data.messages.filter(message => matches(message, query))),
       continueList: async id => { const list = lists.get(id); return page(list.found, list.offset); },
       abortList: async id => { lists.delete(id); },
@@ -119,7 +129,15 @@
         Object.assign(message, properties);
         window.__updated.push({ id, ...properties });
       },
-      move: async () => {}
+      move: async () => {},
+      archive: async ids => {
+        window.__archived.push(ids);
+        for (const id of ids) {
+          const message = data.messages.find(item => item.id === id);
+          message.folderId = "f-archive";
+          message.id += 1000;
+        }
+      }
     },
     compose: { getComposeDetails: async () => ({ identityId: "id1" }) }, scripting: { executeScript: async () => [] }, permissions: { request: async () => true }
   };
@@ -186,8 +204,22 @@
       if (result.status === "list_shown_to_user") {
         if (/not important|unimportant|which of these/i.test(question) && names.includes("read_listed_emails")) tool = call("read_listed_emails", {});
         else text = "Here is your list.";
+      } else if (result.status === "use_label_tool") {
+        tool = call("read_listed_emails", {});
+      } else if (result.status === "use_archive_tool") {
+        tool = call("archive_listed_mail", { numbers: [1, 2] });
       } else if (result.listed_emails) {
-        text = "These look unimportant: [3], [5] and [62]. I can mark them as read if you like.";
+        if (/flag them for me/i.test(question)) {
+          tool = call("update_mail_labels", { target: "listed", numbers: [3, 5], flagged: true, add_tags: ["Important"] });
+        } else if (/where are those two/i.test(question)) {
+          text = [3, 5].map(number => {
+            const line = result.listed_emails.split("\n").find(row => row.startsWith(`[${number}] `));
+            const folder = line?.match(/ · folder: ([^·]+?)(?: · unread)?$/)?.[1].trim();
+            return `- [${number}] is in ${folder ?? "an unknown folder"}.`;
+          }).join("\n");
+        } else {
+          text = "These look unimportant: [3], [5] and [62]. I can mark them as read if you like.";
+        }
       } else if (result.status === "sharing_declined") {
         text = "Understood, I will not read the list.";
       } else if (result.status === "saved") {
@@ -210,6 +242,24 @@
         text = "word ".repeat(600);
       } else if (/^remember that /i.test(question) && names.includes("remember")) {
         tool = call("remember", { note: question.replace(/^remember that /i, "") });
+      } else if (/flag them for me/i.test(question) && names.includes("update_mail_labels")) {
+        preface = "I can create a folder instead.";
+        tool = call("propose_mailbox_action", {});
+      } else if (/where are those two/i.test(question) && names.includes("read_listed_emails")) {
+        tool = call("read_listed_emails", {});
+      } else if (/^unstar the selected/i.test(question) && names.includes("update_mail_labels")) {
+        tool = call("update_mail_labels", { target: "selected", flagged: false, remove_tags: ["Important"] });
+      } else if (/^star the attached/i.test(question) && names.includes("update_mail_labels")) {
+        tool = call("update_mail_labels", { target: "using", flagged: true });
+      } else if (/^find my starred mail/i.test(question)) {
+        tool = call("search_mail", { query: "", starred: true });
+      } else if (/^find mail tagged important/i.test(question)) {
+        tool = call("search_mail", { query: "", tags: ["important"] });
+      } else if (/^find starred invoice mail tagged important/i.test(question)) {
+        tool = call("search_mail", { query: "invoice", starred: true, tags: ["Important"] });
+      } else if (/^archive these two listed/i.test(question) && names.includes("archive_listed_mail")) {
+        preface = "I will move the current selection.";
+        tool = call("propose_mailbox_action", {});
       } else if (/not important|unimportant|which of these/i.test(question) && !/mark/i.test(question)) {
         if (!hasList && names.includes("list_new_mail")) tool = call("list_new_mail", { unread: true });
         else if (hasList && names.includes("read_listed_emails")) tool = call("read_listed_emails", {});

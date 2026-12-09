@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ThunderQuail",
-  "version": "0.20.2",
+  "version": "0.20.3",
   "description": "A local-first AI assistant for Thunderbird.",
   "browser_specific_settings": {
     "gecko": {
@@ -10,7 +10,7 @@
       "update_url": "https://thdiaman.github.io/thunderquail/updates.json"
     }
   },
-  "permissions": ["storage", "messagesRead", "compose", "scripting", "accountsRead", "accountsFolders", "messagesMove", "messagesUpdate", "alarms"],
+  "permissions": ["storage", "messagesRead", "compose", "scripting", "accountsRead", "accountsFolders", "messagesMove", "messagesUpdate", "messagesTagsList", "alarms"],
   "background": {
     "scripts": ["background.mjs"],
     "type": "module"

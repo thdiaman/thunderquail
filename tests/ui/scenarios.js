@@ -342,6 +342,124 @@
       check("every email is read now", window.__updated.length === 62 && ![...document.querySelectorAll(".mail-row")].some(row => row.classList.contains("is-unread")));
     },
 
+    async maillabels() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      const unrelated = window.__data.messages.find(message => message.folderId === "f-archive");
+      window.__selected = unrelated;
+      ask("Which of these emails seem not important?");
+      await waitFor(() => visible($("#confirm-sharing")), "approve list sharing");
+      check("sharing preview names the folder", /\[3\].* · folder: Inbox/.test($("#sharing-preview").textContent));
+      $("#allow-sharing").click();
+      await waitFor(() => document.body.textContent.includes("These look unimportant"), "answer with list references");
+      const target = number => window.__data.messages.find(message => message.subject ===
+        $(`.mail-row[data-n='${number}'] a.mail-subject`).textContent);
+      const first = target(3);
+      const second = target(5);
+      first.tags = ["$label2"];
+
+      ask("Where are those two messages?");
+      await waitFor(() => document.body.textContent.includes("is in Inbox."), "answer with folder");
+      check("answer names the folder and links to both emails",
+        same(texts([...document.querySelectorAll("a.citation")].slice(-2)), ["3", "5"]));
+      check("no second sharing approval", !visible($("#confirm-sharing")));
+
+      ask("Can you flag them for me and apply the Important tag?");
+      await waitFor(() => visible($("#confirm-mailbox")), "star and tag proposal");
+      const proposal = $("#mailbox-description").textContent;
+      check("proposal identifies both numbered emails", proposal.includes("Add a star\nApply “Important”\nMessages to change (2 emails from the numbered list)")
+        && proposal.includes(`[3] ${first.subject}`) && proposal.includes(`[5] ${second.subject}`), proposal);
+      check("discarded the incorrect folder proposal", !document.body.textContent.includes("I can create a folder instead.")
+        && !window.__llmCalls.some(call => call.system.startsWith("Propose at most one mailbox action")));
+      check("no writes before confirmation", window.__updated.length === 0);
+      $("#cancel-action").click();
+      await waitFor(() => document.body.textContent.includes("Mailbox action canceled."), "cancel result");
+      check("no writes after canceling", window.__updated.length === 0);
+
+      ask("Can you flag them for me and apply the Important tag?");
+      await waitFor(() => visible($("#confirm-mailbox")), "second proposal");
+      $("#apply-action").click();
+      await waitFor(() => document.body.textContent.includes("Updated 2 emails."), "result");
+      check("only the listed emails were starred and tagged", same(window.__updated.map(item => item.id).sort(), [first.id, second.id].sort())
+        && first.flagged && second.flagged && !unrelated.flagged && same(first.tags, ["$label2", "$label1"]) && same(second.tags, ["$label1"]));
+
+      window.__selected = first;
+      window.__fire("mailSelection", { id: 1, windowId: 1 });
+      await waitFor(() => selected().includes(first.subject), "new selection");
+      ask("Unstar the selected email and remove the Important tag");
+      await waitFor(() => visible($("#confirm-mailbox")), "selected email proposal");
+      check("confirmation uses the Thunderbird selection", $("#mailbox-description").textContent.includes(first.subject));
+      $("#apply-action").click();
+      await waitFor(() => document.body.textContent.includes("Updated 1 email."), "unstar and remove tag");
+      check("the other tag and other message stayed intact", !first.flagged && same(first.tags, ["$label2"])
+        && second.flagged && same(second.tags, ["$label1"]));
+
+      $("#selected-action").click();
+      await waitFor(() => using() === first.subject && !$("#prompt").disabled, "attach the first email");
+      window.__selected = unrelated;
+      window.__fire("mailSelection", { windowId: 1 });
+      await waitFor(() => selected().includes(unrelated.subject) && using() === first.subject, "different email selected");
+      ask("Star the attached email");
+      await waitFor(() => visible($("#confirm-mailbox")), "attached email proposal");
+      check("confirmation identifies the attached email", $("#mailbox-description").textContent.includes(first.subject));
+      $("#apply-action").click();
+      await waitFor(() => window.__updated.length === 4, "attached email starred");
+      check("the starred email is the attachment", first.flagged && !unrelated.flagged);
+    },
+
+    async archivefound() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      const messages = window.__data.messages;
+      const first = messages.find(message => message.subject === "Invoice reminder: second notice");
+      const second = messages.find(message => message.subject === "Invoice for the garden project");
+      const starOnly = messages.find(message => message.subject === "Lunch on Saturday?");
+      const tagOnly = messages.find(message => message.subject === "Flight to Athens");
+      for (const message of [first, second, starOnly]) message.flagged = true;
+      for (const message of [first, second, tagOnly]) message.tags = ["$label1"];
+      window.__selected = starOnly;
+      const latestRows = () => [...document.querySelectorAll(".mail-list")].at(-1)?.querySelectorAll(".mail-subject") ?? [];
+      const find = async (question, turn) => {
+        ask(question);
+        await waitFor(() => document.querySelectorAll(".mail-list").length === turn && !$("#send").classList.contains("stop")
+          && document.body.textContent.split("Here is your list.").length === turn + 1, question);
+        return texts(latestRows());
+      };
+      check("star-only search reads live stars", same(await find("Find my starred mail", 1), [first.subject, starOnly.subject, second.subject]));
+      check("tag-only search uses the tag name", same(await find("Find mail tagged Important", 2), [first.subject, second.subject, tagOnly.subject]));
+      check("combined search matches both labels and the text",
+        same(await find("Find starred invoice mail tagged Important", 3), [first.subject, second.subject]));
+      check("search results show locally without sharing subjects or bodies", !visible($("#confirm-sharing"))
+        && window.__bodyReads.length === 0 && !window.__llmCalls.some(call => call.last.includes(first.subject)));
+
+      const request = "Archive these two listed emails";
+      const ids = [first.id, second.id];
+      ask(request);
+      await waitFor(() => visible($("#confirm-mailbox")), "archive proposal");
+      const proposal = $("#mailbox-description").textContent;
+      check("archive names the results and follows Thunderbird settings", proposal.includes("Thunderbird's archive settings")
+        && proposal.includes(`[1] ${first.subject}`) && proposal.includes(`[2] ${second.subject}`), proposal);
+      check("archive has no side effects before approval", window.__archived.length === 0);
+      $("#cancel-action").click();
+      await waitFor(() => document.body.textContent.includes("Mailbox action canceled."), "archive canceled");
+      check("cancel leaves both emails in place", window.__archived.length === 0 && first.folderId === "f-inbox" && second.folderId === "f-inbox");
+
+      ask(request);
+      await waitFor(() => visible($("#confirm-mailbox")), "stale archive proposal");
+      second.folderId = "f-archive";
+      $("#apply-action").click();
+      await waitFor(() => document.body.textContent.includes("no longer in its original folder"), "stale proposal rejected");
+      check("stale target prevents the entire move", window.__archived.length === 0 && first.folderId === "f-inbox");
+      second.folderId = "f-inbox";
+
+      ask(request);
+      await waitFor(() => visible($("#confirm-mailbox")), "final archive proposal");
+      $("#apply-action").click();
+      await waitFor(() => document.body.textContent.includes("Archived 2 emails."), "archive result");
+      check("archive changed only the exact numbered results", same(window.__archived, [ids])
+        && first.folderId === "f-archive" && second.folderId === "f-archive" && starOnly.folderId === "f-inbox");
+      check("list preserves the numbers and marks both entries archived",
+        same([...latestRows()].map(link => link.closest(".mail-row").querySelector(".mail-meta").textContent), ["Archived", "Archived"]));
+    },
+
     async listunseen() {
       await waitFor(() => indexLabel() === "Index: ready", "index ready");
       ask("Which of these emails seem not important?");

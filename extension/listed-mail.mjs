@@ -1,5 +1,5 @@
 // The numbered email list the user sees (What's new). The assistant can read it only after the user approves sharing it,
-// and can mark emails from it as read only after the user confirms exactly which emails will change.
+// and can change emails from it only after the user confirms exactly which emails will change.
 //
 // One rule runs through all of it: the list on screen, the numbers the assistant cites, and the emails an action changes
 // are the same emails. Nothing is hidden behind a "show more", and an action never touches an email the user was not shown.
@@ -12,7 +12,7 @@ export const readListedTool = {
   type: "function",
   function: {
     name: "read_listed_emails",
-    description: "Read the numbered email list on the user's screen: the subject, sender and date of each email, without any email text. The first time, the user is asked to approve sharing it. A long list comes in pages: use from to continue where the last page ended.",
+    description: "Read the numbered email list on the user's screen: the subject, sender, date and folder of each email, without any email text. The first time, the user is asked to approve sharing it. A long list comes in pages: use from to continue where the last page ended.",
     parameters: {
       type: "object",
       properties: {
@@ -41,15 +41,34 @@ export const markListedTool = {
   }
 };
 
+export const archiveListedTool = {
+  type: "function",
+  function: {
+    name: "archive_listed_mail",
+    description: "Archive emails from the active numbered list using Thunderbird's archive settings. Use only for an explicit archive request. The user confirms the exact emails.",
+    parameters: {
+      type: "object",
+      properties: {
+        numbers: { type: "array", items: { type: "integer" }, description: "The exact numbers of the emails to archive." },
+        all: { type: "boolean", description: "True only if the user asks to archive the whole list." }
+      },
+      additionalProperties: false
+    }
+  }
+};
+
 const shorten = (text, limit) => text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
 
 export const senderName = from => String(from ?? "").replace(/\s*<[^>]*>\s*$/, "").trim() || String(from ?? "");
 
-/** "[12] Subject · Sender · date", as the assistant reads the list. */
+/** "[12] Subject · Sender · date · folder", as the assistant reads the list. */
 export function listedRowText(row, number, redact = text => text) {
   const date = new Date(row.date);
   const when = Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 16).replace("T", " ");
-  return `[${number}] ${redact(shorten(row.subject || "(no subject)", SUBJECT_LIMIT))} · ${redact(shorten(senderName(row.from), SENDER_LIMIT))}${when ? ` · ${when}` : ""}${row.unread ? " · unread" : ""}`;
+  const location = row.archived ? "" : row.location || row.folder;
+  const folder = location ? ` · folder: ${redact(location)}` : "";
+  const state = row.archived ? " · archived" : row.unread ? " · unread" : "";
+  return `[${number}] ${redact(shorten(row.subject || "(no subject)", SUBJECT_LIMIT))} · ${redact(shorten(senderName(row.from), SENDER_LIMIT))}${when ? ` · ${when}` : ""}${folder}${state}`;
 }
 
 /**
@@ -105,23 +124,27 @@ export function compressNumbers(numbers) {
  * @returns {{numbers: number[], read: boolean}} the list numbers to change, ascending and without duplicates
  */
 export function parseMarkArguments(parameters, count) {
-  const invalid = message => { throw new Error(message); };
-  if (!count) invalid("There is no email list on screen to change.");
   if (Object.keys(parameters).some(key => !["numbers", "all", "read"].includes(key))) {
-    invalid("The chat model supplied unexpected arguments for changing emails.");
+    throw new Error("The chat model supplied unexpected arguments for changing emails.");
   }
-  if (typeof parameters.read !== "boolean") invalid("The chat model did not say whether to mark the emails as read or unread.");
-  const all = parameters.all === true;
-  const given = parameters.numbers;
-  const hasNumbers = Array.isArray(given) && given.length > 0;
-  if (all && hasNumbers) invalid("The chat model must give either email numbers or all, not both.");
-  if (all) return { numbers: Array.from({ length: count }, (_, index) => index + 1), read: parameters.read };
-  if (!hasNumbers) invalid("The chat model did not say which emails to change.");
-  const numbers = [...new Set(given)].sort((a, b) => a - b);
-  if (numbers.some(number => !Number.isInteger(number) || number < 1 || number > count)) {
-    invalid(`The chat model chose emails that are not in the list of ${count}.`);
+  if (typeof parameters.read !== "boolean") {
+    throw new Error("The chat model did not say whether to mark the emails as read or unread.");
   }
-  return { numbers, read: parameters.read };
+  return { numbers: parseListedTargets(parameters, count), read: parameters.read };
+}
+
+export function parseListedTargets({ numbers: given, all }, count) {
+  if (!count) throw new Error("There is no email list on screen to change.");
+  if ((all !== undefined && typeof all !== "boolean") || (given !== undefined && !Array.isArray(given))) {
+    throw new Error("The chat model supplied invalid email numbers.");
+  }
+  if (all && given !== undefined) throw new Error("The chat model must give either email numbers or all, not both.");
+  if (all) return Array.from({ length: count }, (_, index) => index + 1);
+  if (!given?.length) throw new Error("The chat model did not say which emails to change.");
+  if (given.some(number => !Number.isInteger(number) || number < 1 || number > count)) {
+    throw new Error(`The chat model chose emails that are not in the list of ${count}.`);
+  }
+  return [...new Set(given)].sort((a, b) => a - b);
 }
 
 /**

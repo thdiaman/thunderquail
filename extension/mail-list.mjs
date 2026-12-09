@@ -11,7 +11,7 @@ const whenText = value => {
 /**
  * @param {object[]} rows emails with subject, from, date, unread, folder and either id or headerMessageId
  * @param {{numbered?: boolean, open: (row: object) => void}} options `open` runs when a link is activated
- * @returns {{element: HTMLElement, setRead: (number: number, read: boolean) => void, rowElement: (number: number) => HTMLElement | undefined}}
+ * @returns {{element: HTMLElement, setRead: (number: number, read: boolean) => void, setArchived: (number: number) => void, rowElement: (number: number) => HTMLElement | undefined}}
  */
 export function createMailList(rows, { numbered = true, open } = {}) {
   const list = document.createElement("ol");
@@ -52,6 +52,15 @@ export function createMailList(rows, { numbered = true, open } = {}) {
   return {
     element: list,
     rowElement: number => elements.get(number),
+    setArchived(number) {
+      const item = elements.get(number);
+      if (!item) return;
+      item.classList.remove("is-unread");
+      const link = item.querySelector(".mail-subject");
+      link.removeAttribute("href");
+      link.title = "Archived";
+      item.querySelector(".mail-meta").textContent = "Archived";
+    },
     setRead(number, read) {
       elements.get(number)?.classList.toggle("is-unread", !read);
     }

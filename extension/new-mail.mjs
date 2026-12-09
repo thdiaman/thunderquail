@@ -2,6 +2,8 @@
 // then summarized in batches so that no number of messages overflows the model's context.
 import { politeYield } from "./polite.mjs";
 import { mailIdentity } from "./privacy.mjs";
+import { resolveTagNames } from "./mail-labels.mjs";
+import { searchableFolders } from "./thunderbird-search.mjs";
 
 export const NEW_MAIL_BATCH = 20;
 const QUERY_PAGE_SIZE = 50;
@@ -15,13 +17,17 @@ export const BATCH_SYSTEM = `Summarize each supplied email in one short bullet. 
 export const MERGE_SYSTEM = `Combine the partial summaries below into one digest for the user. Use three short sections where they apply: "Needs your attention" (requests, questions to the user, deadlines, decisions), "For your information", and "Newsletters and automated messages" (group these in a line or two). Write Markdown with a ### heading for each section and a bullet for each email. Keep every [Mail n] citation and do not drop any email. Never invent details.`;
 
 /** Folders that count as "new mail": your own folders, not junk, trash, drafts, sent, outbox or templates. */
-export async function newMailFolders() {
+async function mailFolders(labelSearch = false) {
   const [folders, accounts] = await Promise.all([browser.folders.query({}), browser.accounts.list(false)]);
   const accountNames = new Map(accounts.map(account => [account.id, account.name]));
   const multiple = accounts.length > 1;
-  return folders.filter(folder => !folder.isVirtual && !folder.isUnified && folder.accountId &&
-    !folder.specialUse?.some(use => SKIPPED_FOLDERS.includes(use)))
-    .map(folder => ({ ...folder, label: multiple ? `${accountNames.get(folder.accountId) ?? folder.accountId} / ${folder.name}` : folder.name }));
+  const included = labelSearch ? searchableFolders(folders) : folders.filter(folder =>
+    !folder.isVirtual && !folder.isUnified && folder.accountId && !folder.specialUse?.some(use => SKIPPED_FOLDERS.includes(use)));
+  return included
+    .map(folder => {
+      const prefix = multiple ? `${accountNames.get(folder.accountId) ?? folder.accountId} / ` : "";
+      return { ...folder, label: prefix + folder.name, location: prefix + (folder.path?.replace(/^\//, "") || folder.name) };
+    });
 }
 
 /** Parses a YYYY-MM-DD or ISO date from the assistant. Returns null when it is not a date. */
@@ -45,19 +51,38 @@ export function daysAgo(days, now = new Date()) {
  * @returns {{rows: object[], folders: {label: string, count: number}[], withoutId: number}}
  */
 export async function collectNewMail({ unread = true, since = null, before = null }, signal) {
-  const folders = await newMailFolders();
+  return collectMail(await mailFolders(), {
+    ...(unread && { read: false }),
+    ...(since && { fromDate: since }),
+    ...(before && { toDate: before })
+  }, signal);
+}
+
+export async function collectLabelledMail({ starred, tags, query, from, since, before }, signal) {
+  const namedTags = tags.length ? resolveTagNames(tags, await browser.messages.tags.list()) : [];
+  const tagFilter = namedTags.length ? { mode: "all", tags: Object.fromEntries(namedTags.map(({ key }) => [key, true])) } : null;
+  const criteria = [
+    starred !== undefined && (starred ? "Starred" : "Unstarred"),
+    namedTags.length && namedTags.map(({ tag }) => `“${tag}”`).join(" and ")
+  ].filter(Boolean).join(" and ");
+  const found = await collectMail(await mailFolders(true), {
+    ...(starred !== undefined && { flagged: starred }),
+    ...(tagFilter && { tags: tagFilter }),
+    ...(query && { fullText: query }),
+    ...(from && { author: from }),
+    ...(since && { fromDate: since }),
+    ...(before && { toDate: before })
+  }, signal);
+  return { ...found, title: `${criteria} mail` };
+}
+
+async function collectMail(folders, filters, signal) {
   const seen = new Map();
   const counts = new Map();
   for (const folder of folders) {
     signal.throwIfAborted();
     await politeYield(signal);
-    let page = await browser.messages.query({
-      messagesPerPage: QUERY_PAGE_SIZE,
-      folderId: folder.id,
-      ...(unread && { read: false }),
-      ...(since && { fromDate: since }),
-      ...(before && { toDate: before })
-    });
+    let page = await browser.messages.query({ messagesPerPage: QUERY_PAGE_SIZE, folderId: folder.id, ...filters });
     try {
       while (page) {
         signal.throwIfAborted();
@@ -66,9 +91,9 @@ export async function collectNewMail({ unread = true, since = null, before = nul
           const key = identity || `id:${message.id}`;
           if (seen.has(key)) continue;
           const time = new Date(message.date).getTime();
-          seen.set(key, { id: message.id, identity, headerMessageId: message.headerMessageId,
+          seen.set(key, { id: message.id, identity, headerMessageId: message.headerMessageId, folderId: folder.id,
             subject: message.subject ?? "", from: message.author ?? "", date: new Date(time).toISOString(),
-            unread: message.read === false, time, folder: folder.label });
+            unread: message.read === false, time, folder: folder.label, location: folder.location });
           counts.set(folder.label, (counts.get(folder.label) ?? 0) + 1);
         }
         if (!page.id) break;
