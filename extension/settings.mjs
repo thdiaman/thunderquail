@@ -1,8 +1,9 @@
 import { companionSearchUrl, DEFAULT_INDEXER_URL, isCompanionToken, loadSearchScopes } from "./companion-search.mjs";
 import { streamChat } from "./chat-client.mjs";
-import { chatProvider } from "./provider.mjs";
+import { chatProvider, parseProviderEndpoint } from "./provider.mjs";
 import { excludeEmails, loadExcludedEmails, redactCredentials, removeExcludedEmail } from "./privacy.mjs";
 import { debugLog, initDebugLog } from "./debug-log.mjs";
+import { debugLogStorage, isStoreBuild } from "./platform.mjs";
 import { SAMPLE_LENGTH, sentStyleSamples } from "./sent-style.mjs";
 import { DEFAULT_WRITING_PROMPT } from "./writing-prompt.mjs";
 
@@ -32,6 +33,8 @@ const refreshCoverageButton = document.querySelector("#refresh-coverage");
 const testIndexer = document.querySelector("#test-indexer");
 const indexerTestStatus = document.querySelector("#indexer-test-status");
 const chatTestStatus = document.querySelector("#chat-test-status");
+const providerConsent = document.querySelector("#provider-consent");
+document.querySelector("#provider-consent-label").hidden = !isStoreBuild;
 const indexerUrl = form.elements.namedItem("indexer_url");
 const scopeSelect = form.elements.namedItem("indexer_scope");
 const profileSettings = document.querySelector("#writing-profile-settings");
@@ -92,17 +95,10 @@ function validateUrl(input) {
       companionSearchUrl(input.value);
       return;
     }
-    const url = new URL(input.value);
-    if (["http:", "https:"].includes(url.protocol) && url.hostname &&
-        !url.username && !url.password && !url.search && !url.hash) {
-      return;
-    }
-  } catch {
-    // Let the form display the same message for malformed URLs.
+    parseProviderEndpoint(input.value);
+  } catch (error) {
+    input.setCustomValidity(error.message);
   }
-  input.setCustomValidity(input.name === "indexer_url"
-    ? `Enter a loopback URL such as ${DEFAULT_INDEXER_URL}.`
-    : "Enter an HTTP or HTTPS URL without credentials, a query, or a fragment.");
 }
 
 function validateToken(input) {
@@ -206,7 +202,7 @@ for (const input of [indexerUrl, tokenInput]) {
 
 async function loadSettings() {
   try {
-    const saved = await browser.storage.local.get(defaults);
+    const saved = await browser.storage.local.get({ ...defaults, provider_consent: "" });
     if (/^[a-f0-9]{64}$/.test(saved.indexer_scope)) {
       scopeSelect.append(new Option("Saved folder scope", saved.indexer_scope));
     }
@@ -217,6 +213,8 @@ async function loadSettings() {
       else input.value = name === "indexer_url" ? saved[name] || DEFAULT_INDEXER_URL : saved[name];
     }
     if (!scopeSelect.value) scopeSelect.value = "all";
+    providerConsent.checked = Boolean(saved.provider_consent && URL.canParse(saved.base_url) &&
+      saved.provider_consent === new URL(saved.base_url).origin);
     fields.disabled = false;
     status.textContent = "";
   } catch {
@@ -241,6 +239,7 @@ function readForm() {
   values.indexer_url ||= DEFAULT_INDEXER_URL;
   values.auto_attach_email = form.elements.namedItem("auto_attach_email").checked;
   values.index_on_new_mail = form.elements.namedItem("index_on_new_mail").checked;
+  if (isStoreBuild) values.provider_consent = consentFor(values.base_url);
   return values;
 }
 
@@ -298,6 +297,15 @@ const DEBUG_LOG_HINTS = {
   content: "Also records your prompts, search queries, email subjects, the excerpts sent to your provider, and the provider's replies. Credentials are masked, but email text can appear in the file, so share it with care."
 };
 let debugLogPath = "";
+const debugLogPathNode = document.querySelector("#debug-log-path");
+const debugLogCopyPath = document.querySelector("#debug-log-copy-path");
+const debugLogOpen = document.querySelector("#debug-log-open");
+const debugLogExport = document.querySelector("#debug-log-export");
+if (isStoreBuild) {
+  document.querySelector("#debug-log-location").textContent = "Stored in Thunderbird (up to 1 MB)";
+  debugLogCopyPath.hidden = debugLogOpen.hidden = true;
+  debugLogExport.hidden = false;
+}
 
 function setDebugLogStatus(text, state = "") {
   debugLogStatus.textContent = text;
@@ -306,12 +314,11 @@ function setDebugLogStatus(text, state = "") {
 
 async function refreshDebugLogInfo() {
   try {
-    const { path, size } = await browser.quailOverlay.getLogInfo();
-    debugLogPath = path;
-    document.querySelector("#debug-log-path").textContent = path;
+    const { path, size } = await debugLogStorage.info();
+    if (path) debugLogPathNode.textContent = debugLogPath = path;
     document.querySelector("#debug-log-size").textContent = size ? `(${(size / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} KB)` : "(no entries yet)";
   } catch {
-    document.querySelector("#debug-log-path").textContent = "unavailable";
+    if (!isStoreBuild) debugLogPathNode.textContent = "unavailable";
   }
 }
 
@@ -332,7 +339,7 @@ debugLogLevel.addEventListener("change", async () => {
   }
 });
 
-document.querySelector("#debug-log-copy-path").addEventListener("click", async () => {
+debugLogCopyPath.addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText(debugLogPath);
     setDebugLogStatus("Path copied.", "success");
@@ -341,9 +348,9 @@ document.querySelector("#debug-log-copy-path").addEventListener("click", async (
   }
 });
 
-document.querySelector("#debug-log-open").addEventListener("click", async () => {
+debugLogOpen.addEventListener("click", async () => {
   try {
-    await browser.quailOverlay.revealLog();
+    await debugLogStorage.reveal();
   } catch {
     setDebugLogStatus("Could not open the folder.", "error");
   }
@@ -351,7 +358,7 @@ document.querySelector("#debug-log-open").addEventListener("click", async () => 
 
 document.querySelector("#debug-log-copy").addEventListener("click", async () => {
   try {
-    const text = await browser.quailOverlay.readLog(256 * 1024);
+    const text = await debugLogStorage.read(256 * 1024);
     if (!text) {
       setDebugLogStatus("The log is empty.");
       return;
@@ -363,9 +370,27 @@ document.querySelector("#debug-log-copy").addEventListener("click", async () => 
   }
 });
 
+debugLogExport.addEventListener("click", async () => {
+  try {
+    const text = await debugLogStorage.read(1024 * 1024);
+    if (!text) {
+      setDebugLogStatus("The log is empty.");
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([text], { type: "application/x-ndjson" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "thunderquail-debug.jsonl";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } catch {
+    setDebugLogStatus("Could not export the log.", "error");
+  }
+});
+
 document.querySelector("#debug-log-clear").addEventListener("click", async () => {
   try {
-    await browser.quailOverlay.clearLog();
+    await debugLogStorage.clear();
     debugLog("log", "cleared", {});
     setDebugLogStatus("Log cleared.", "success");
     await refreshDebugLogInfo();
@@ -389,6 +414,13 @@ async function requestChatAccess(endpoint) {
     throw new Error(`Allow ThunderQuail to access ${endpoint.hostname} to connect to this chat provider.`);
   }
 }
+
+function consentFor(url) {
+  return isStoreBuild && url && providerConsent.checked ? parseProviderEndpoint(url).origin : "";
+}
+
+form.elements.namedItem("base_url").addEventListener("input", () => { providerConsent.checked = false; });
+providerConsent.addEventListener("change", () => { if (!providerConsent.checked) discardSamples(); });
 
 function discardSamples() {
   profileProvider = undefined;
@@ -608,7 +640,8 @@ document.querySelector("#test-chat").addEventListener("click", async () => {
   const values = {
     base_url: baseUrl.value.trim(),
     api_key: form.elements.namedItem("api_key").value.trim(),
-    chat_model: form.elements.namedItem("chat_model").value.trim()
+    chat_model: form.elements.namedItem("chat_model").value.trim(),
+    provider_consent: consentFor(baseUrl.value.trim())
   };
   fields.disabled = true;
   setTestFeedback(chatTestStatus, "Testing connection…");
@@ -637,8 +670,8 @@ form.addEventListener("submit", async event => {
   fields.disabled = true;
   status.textContent = "Saving settings…";
   try {
-    if (settings.base_url) {
-      await requestChatAccess(new URL(settings.base_url));
+    if (settings.base_url && (!isStoreBuild || settings.provider_consent)) {
+      await requestChatAccess(parseProviderEndpoint(settings.base_url));
     }
   } catch (error) {
     status.textContent = error.message;

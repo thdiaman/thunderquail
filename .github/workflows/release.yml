@@ -32,11 +32,8 @@ jobs:
           addon_id=$(jq -er '.browser_specific_settings.gecko.id | select(length > 0)' extension/manifest.json)
           jq -e '.browser_specific_settings.gecko.update_url == "https://thdiaman.github.io/thunderquail/updates.json"' extension/manifest.json >/dev/null
 
-          atn_source=$(mktemp -d)
-          cp -a extension/. "$atn_source/"
-          jq 'del(.browser_specific_settings.gecko.update_url)' extension/manifest.json > "$atn_source/manifest.json"
           python3 package_extension.py --output dist/thunderquail-github.xpi
-          python3 package_extension.py --source "$atn_source" --output dist/thunderquail-atn.xpi
+          python3 package_extension.py --channel atn
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "addon_id=$addon_id" >> "$GITHUB_OUTPUT"
 

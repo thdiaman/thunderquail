@@ -5,9 +5,11 @@
 import { companionSearchUrl, isCompanionToken } from "./companion-search.mjs";
 import { debugLog, errorInfo, initDebugLog } from "./debug-log.mjs";
 import { requestRescan } from "./index-status.mjs";
+import { startPlatform } from "./platform.mjs";
 
 const ALARM = "thunderquail-rescan";
 const QUIET_MINUTES = 1;
+startPlatform();
 const logReady = initDebugLog("background");
 
 browser.messages.onNewMailReceived.addListener(async (folder, messages) => {

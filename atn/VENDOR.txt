@@ -1,0 +1,7 @@
+vendor/marked.mjs:
+ - Version: 18.3.0
+ - URL: https://cdn.jsdelivr.net/npm/marked@18.3.0/lib/marked.esm.js
+
+vendor/purify.es.mjs:
+ - Version: 3.5.1
+ - URL: https://cdn.jsdelivr.net/npm/dompurify@3.5.1/dist/purify.es.mjs

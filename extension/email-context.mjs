@@ -1,13 +1,22 @@
+import DOMPurify from "./vendor/purify.es.mjs";
+
+const emailHtml = {
+  ALLOWED_TAGS: ["blockquote", "br", "div", "li", "p", "span", "table", "tbody", "td", "tfoot", "th", "thead", "tr"],
+  ALLOWED_ATTR: ["class"],
+  ALLOW_ARIA_ATTR: false,
+  ALLOW_DATA_ATTR: false,
+  FORBID_TAGS: ["template"],
+  RETURN_DOM_FRAGMENT: true
+};
+
 function htmlToText(html, omitQuotes) {
-  const template = document.createElement("template");
-  template.innerHTML = html;
-  template.content.querySelectorAll("script, style, template").forEach(node => node.remove());
+  const content = DOMPurify.sanitize(html, emailHtml);
   if (omitQuotes) {
-    template.content.querySelectorAll("blockquote, .moz-cite-prefix, .moz-forward-container")
+    content.querySelectorAll("blockquote, .moz-cite-prefix, .moz-forward-container")
       .forEach(node => node.remove());
   }
-  template.content.querySelectorAll("br, p, div, li, tr, blockquote").forEach(node => node.after("\n"));
-  return template.content.textContent.trim();
+  content.querySelectorAll("br, p, div, li, tr, blockquote").forEach(node => node.after("\n"));
+  return content.textContent.trim();
 }
 
 export async function selectedEmail(tab) {

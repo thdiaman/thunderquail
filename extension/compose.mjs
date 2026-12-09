@@ -2,6 +2,7 @@ import { streamChat } from "./chat-client.mjs";
 import { debugLog, errorInfo, initDebugLog, setLogSecrets } from "./debug-log.mjs";
 import { composeSenderName } from "./draft-identity.mjs";
 import { loadChatProvider } from "./provider.mjs";
+import { isStoreBuild } from "./platform.mjs";
 import { redactCredentials } from "./privacy.mjs";
 import { emailWritingPrompt } from "./writing-prompt.mjs";
 
@@ -92,6 +93,15 @@ document.querySelector("#translate-form").addEventListener("submit", event => {
   else translationLanguage.focus();
 });
 window.addEventListener("pagehide", () => controller.abort(), { once: true });
+if (isStoreBuild) {
+  browser.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && ("provider_consent" in changes || "base_url" in changes)) {
+      controller.abort();
+      generate.disabled = true;
+      status.textContent = "Provider settings changed. Reopen ThunderQuail to continue.";
+    }
+  });
+}
 
 async function initialize() {
   try {
@@ -177,7 +187,8 @@ ${emailWritingPrompt(provider.settings)}` },
     debugLog("compose", "error", errorInfo(error));
     status.textContent = error.message;
   } finally {
-    generate.disabled = mode.disabled = instruction.disabled = false;
+    generate.disabled = controller.signal.aborted;
+    mode.disabled = instruction.disabled = false;
     selectionTools.disabled = false;
   }
 });

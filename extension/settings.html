@@ -38,6 +38,9 @@
             <label for="chat_model">Chat model</label>
             <input id="chat_model" name="chat_model" type="text" spellcheck="false">
           </div>
+          <label id="provider-consent-label" class="settings-checkbox" hidden>
+            <input id="provider-consent" type="checkbox"> Allow ThunderQuail to send my prompts, included email content, and writing preferences to this provider when I use chat or compose.
+          </label>
           <div class="settings-actions">
             <button id="test-chat" type="button">Test chat connection</button>
             <span id="chat-test-status" class="settings-feedback" role="status"></span>
@@ -191,11 +194,12 @@ python -m companion</code></pre>
               </select>
               <small id="debug-log-hint"></small>
             </div>
-            <p class="settings-muted">File: <code id="debug-log-path">…</code> <span id="debug-log-size"></span></p>
+            <p class="settings-muted"><span id="debug-log-location">File: <code id="debug-log-path">…</code></span> <span id="debug-log-size"></span></p>
             <div class="settings-actions">
               <button id="debug-log-copy-path" type="button">Copy path</button>
               <button id="debug-log-open" type="button">Open folder</button>
               <button id="debug-log-copy" type="button">Copy log</button>
+              <button id="debug-log-export" type="button" hidden>Export log</button>
               <button id="debug-log-clear" type="button">Clear log</button>
               <span id="debug-log-status" class="settings-feedback" role="status"></span>
             </div>

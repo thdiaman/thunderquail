@@ -1,10 +1,19 @@
 import { marked } from "./vendor/marked.mjs";
+import DOMPurify from "./vendor/purify.es.mjs";
 
 const elements = new Set([
   "a", "blockquote", "br", "code", "del", "em", "h1", "h2", "h3", "h4", "h5", "h6", "hr",
   "li", "ol", "p", "pre", "strong", "table", "tbody", "td", "th", "thead", "tr", "ul"
 ]);
 const htmlNamespace = "http://www.w3.org/1999/xhtml";
+const markdownHtml = {
+  ALLOWED_TAGS: ["body", "#text", ...elements],
+  ALLOWED_ATTR: ["href", "start"],
+  ALLOW_ARIA_ATTR: false,
+  ALLOW_DATA_ATTR: false,
+  KEEP_CONTENT: false,
+  RETURN_DOM_FRAGMENT: true
+};
 
 function appendSafeChildren(source, destination, document) {
   for (const child of source.childNodes) {
@@ -31,12 +40,11 @@ function appendSafeChildren(source, destination, document) {
 
 export function renderMarkdown(destination, markdown) {
   const document = destination.ownerDocument;
-  const template = document.createElement("template");
   const fragment = document.createDocumentFragment();
   try {
-    // The template is inert. Only freshly created allowlisted nodes enter the overlay.
-    template.innerHTML = marked.parse(markdown, { gfm: true, breaks: true });
-    appendSafeChildren(template.content, fragment, document);
+    const markup = marked.parse(markdown, { gfm: true, breaks: true });
+    const sanitized = DOMPurify.sanitize(markup, markdownHtml);
+    appendSafeChildren(sanitized, fragment, document);
     destination.replaceChildren(fragment);
   } catch {
     destination.textContent = markdown;

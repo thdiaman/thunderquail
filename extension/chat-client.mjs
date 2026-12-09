@@ -1,5 +1,6 @@
 import { debugLog, errorInfo, startTimer } from "./debug-log.mjs";
 import { redactContent } from "./privacy.mjs";
+import { chatProvider } from "./provider.mjs";
 
 function eventData(block) {
   return block.split(/\r?\n/)
@@ -8,7 +9,9 @@ function eventData(block) {
     .join("\n");
 }
 
-export async function streamChat({ base_url, api_key, chat_model, indexer_token }, messages, signal, onText, { tools, onToolCall, onResponse } = {}) {
+export async function streamChat(settings, messages, signal, onText, { tools, onToolCall, onResponse } = {}) {
+  const { endpoint } = chatProvider(settings);
+  const { api_key, chat_model, indexer_token } = settings;
   const headers = { "Content-Type": "application/json", Accept: "text/event-stream" };
   if (api_key) {
     headers.Authorization = `Bearer ${api_key}`;
@@ -23,18 +26,14 @@ export async function streamChat({ base_url, api_key, chat_model, indexer_token 
   }));
 
   const elapsed = startTimer();
-  let host = "";
-  try {
-    host = new URL(base_url).host;
-  } catch { /* The request below reports a bad URL. */ }
   debugLog("provider", "request", {
-    host, model: chat_model, messages: outgoing.length,
+    host: endpoint.host, model: chat_model, messages: outgoing.length,
     chars: outgoing.reduce((total, message) => total + String(message.content ?? "").length, 0),
     tools: tools?.map(tool => tool.function.name)
   }, { messages: outgoing });
   let response;
   try {
-    response = await fetch(`${base_url.replace(/\/+$/, "")}/chat/completions`, {
+    response = await fetch(`${endpoint.href.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
       headers,
       credentials: "omit",

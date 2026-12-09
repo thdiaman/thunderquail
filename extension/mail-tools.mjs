@@ -1,5 +1,6 @@
 import { loadSearchScopes, searchIndexedMail } from "./companion-search.mjs";
 import { readEmailBody } from "./email-context.mjs";
+import { getThread } from "./platform.mjs";
 import { politeMap } from "./polite.mjs";
 import { loadExcludedEmails, mailIdentity } from "./privacy.mjs";
 import { sentStyleExcerpt } from "./sent-style.mjs";
@@ -79,7 +80,7 @@ export async function searchMail(companion, status, filters, { scope, signal }) 
 /** Emails related to the attached one: by meaning in the index, plus Thunderbird for what the index lacks. */
 export async function relatedMail(companion, status, email, scope, signal) {
   const [{ headerIds = [] }, excluded] = await Promise.all([
-    browser.quailOverlay.getThread(email.message.id, true), loadExcludedEmails()
+    getThread(email.message.id, true, signal), loadExcludedEmails()
   ]);
   signal.throwIfAborted();
   const skip = new Set([email.identity, ...email.parts.map(part => part.identity), ...headerIds.map(mailIdentity)]);
@@ -101,7 +102,7 @@ export async function relatedMail(companion, status, email, scope, signal) {
 
 export async function similarMail(companion, email, sentOnly, scope, signal) {
   const [{ headerIds = [] }, excluded, scopes, accounts] = await Promise.all([
-    browser.quailOverlay.getThread(email.message.id, true),
+    getThread(email.message.id, true, signal),
     loadExcludedEmails(),
     sentOnly ? indexedSentScopes(companion) : undefined,
     sentOnly ? browser.accounts.list(false) : undefined

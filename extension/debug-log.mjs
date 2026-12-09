@@ -5,6 +5,7 @@
 // Two levels. "metadata" records what happened: actions, tool names, counts, sizes, timings, states and errors.
 // "content" also records prompts, search queries, subjects and replies. Credentials are masked at both levels.
 import { redactCredentials } from "./privacy.mjs";
+import { debugLogStorage } from "./platform.mjs";
 
 export const DEBUG_LEVELS = ["off", "metadata", "content"];
 const FLUSH_DELAY_MS = 400;
@@ -21,7 +22,7 @@ let queue = [];
 let timer;
 let retryAt = 0;
 let lastError = "";
-let sink = text => browser.quailOverlay.appendLog(text);
+let sink = debugLogStorage.append;
 const session = Math.random().toString(36).slice(2, 8);
 
 export const normalizeLevel = value => DEBUG_LEVELS.includes(value) ? value : "off";

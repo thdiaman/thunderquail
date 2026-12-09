@@ -386,6 +386,27 @@
       check("no tool for changing mail was offered without a list", !window.__llmCalls.at(-1).tools.includes("mark_listed_mail"), window.__llmCalls.at(-1).tools);
     },
 
+    async htmlEmail() {
+      const { readEmailBody } = await import("./email-context.mjs");
+      const original = browser.messages.listInlineTextParts;
+      browser.messages.listInlineTextParts = async () => [{
+        contentType: "text/html",
+        content: '<p>Hello &amp; welcome<br>First line</p><p>Second line</p>' +
+          '<style>.fixture { color: red; }</style><template><p>Template text</p></template>' +
+          '<div class="moz-cite-prefix">Earlier reply</div><blockquote>Quoted text</blockquote>'
+      }];
+      try {
+        const complete = await readEmailBody(1);
+        check("HTML email retains decoded text and line breaks", complete.startsWith("Hello & welcome\nFirst line\nSecond line\n"), complete);
+        check("HTML email retains quotes by default", complete.includes("Earlier reply\nQuoted text"), complete);
+        check("HTML email omits styles and template content", !/fixture|Template text/.test(complete), complete);
+        const excerpt = await readEmailBody(1, { omitQuotes: true });
+        check("Sent excerpts omit quoted content", excerpt === "Hello & welcome\nFirst line\nSecond line", excerpt);
+      } finally {
+        browser.messages.listInlineTextParts = original;
+      }
+    },
+
     async markdown() {
       await waitFor(() => indexLabel() === "Index: ready", "index ready");
       ask("format test");
@@ -397,6 +418,11 @@
       check("no raw Markdown is left on screen", !/\*\*|\| a \||## /.test(body.textContent), body.textContent);
       const sizes = [getComputedStyle(body.querySelector("h2")).fontSize, getComputedStyle(body.querySelector("p")).fontSize];
       check("the heading is styled as a heading", parseFloat(sizes[0]) > parseFloat(sizes[1]), sizes.join(" vs "));
+      const { renderMarkdown } = await import("./markdown.mjs");
+      const preview = document.createElement("div");
+      renderMarkdown(preview, '<strong title="ignored">Bold</strong> <img alt="Image"> <a href="mailto:test@example.test">Mail</a>');
+      check("reply markup keeps only supported elements and attributes", preview.querySelector("strong")?.textContent === "Bold" &&
+        !preview.querySelector("strong").hasAttribute("title") && !preview.querySelector("img") && !preview.querySelector("a").hasAttribute("href"), preview.innerHTML);
     },
 
     async rapid() {

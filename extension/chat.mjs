@@ -19,6 +19,7 @@ import { INBOX_EXCERPT_LENGTH, mailExcerpts, relatedMail, searchMail, similarMai
 import { NEW_MAIL_BATCH, collectNewMail, daysAgo, describeNewMail, parseSince, summarizeInBatches } from "./new-mail.mjs";
 import { EXAMPLE_PROMPTS, PROMPTS, chatActions } from "./quick-actions.mjs";
 import { renderMarkdown } from "./markdown.mjs";
+import { dismissChat, getThread, isStoreBuild, openSettings } from "./platform.mjs";
 import { noteUserActivity, politeMap, politeYield } from "./polite.mjs";
 import {
   excludeEmails, exclusionChanged, isEmailExcluded, loadExcludedEmails, mailIdentity, redactCredentials, removeExcludedEmail
@@ -36,6 +37,7 @@ const usingNone = document.querySelector("#using-none");
 const selectedText = document.querySelector("#selected-text");
 const selectedAction = document.querySelector("#selected-action");
 const attachmentThread = document.querySelector("#attachment-thread");
+if (isStoreBuild) document.querySelector("#attachment-thread-label").textContent = "Include available conversation messages";
 const contextPanel = document.querySelector("#context-panel");
 const contextSubject = document.querySelector("#context-subject");
 const contextDestination = document.querySelector("#context-destination");
@@ -306,11 +308,9 @@ for (const item of moreMenu.querySelectorAll("[data-more]")) {
 
 document.querySelector("#settings").addEventListener("click", async () => {
   try {
-    await browser.quailOverlay.toggle(windowId, false);
-    await browser.runtime.openOptionsPage();
+    await openSettings(windowId);
   } catch {
     status.textContent = "Could not open settings.";
-    await browser.quailOverlay.toggle(windowId, true);
   }
 });
 
@@ -855,7 +855,7 @@ async function allowedAttachment(email) {
 async function readAttachment(message, scope, identity, signal) {
   const selected = await readSelectedBody(message, signal);
   if (scope === "email") return { subject: selected.subject, parts: [{ identity, text: selected.text }], total: 1 };
-  const { ids, total } = await browser.quailOverlay.getThread(message.id);
+  const { ids, total } = await getThread(message.id, false, signal);
   const excluded = await loadExcludedEmails();
   // Thread messages are read a few at a time, which keeps Thunderbird responsive while the user clicks around.
   const messages = await politeMap(ids.filter(id => id !== message.id), 3, async id => {
@@ -1507,7 +1507,7 @@ document.addEventListener("keydown", event => {
     } else if (!confirmMailbox.hidden) {
       document.querySelector("#cancel-action").click();
     } else {
-      browser.quailOverlay.toggle(windowId);
+      dismissChat(windowId).catch(() => { status.textContent = "Could not minimize ThunderQuail."; });
     }
   }
 });
@@ -2094,7 +2094,7 @@ async function loadSettings() {
   updateComposer();
   try {
     const values = await browser.storage.local.get({
-      base_url: "", api_key: "", chat_model: "",
+      base_url: "", api_key: "", chat_model: "", provider_consent: "",
       indexer_url: "", indexer_token: "", indexer_timeout: "2", indexer_scope: "all",
       auto_attach_email: true, writing_prompt: "", writing_profile: "", clear_chat: "", assistant_memory: "", history_turns: "6"
     });
@@ -2162,12 +2162,12 @@ browser.storage.onChanged.addListener((changes, area) => {
   if (pinnedEmail?.parts.some(part => exclusionChanged(changes, part.identity))) {
     allowedAttachment(pinnedEmail).catch(() => {});
   }
-  if (["base_url", "api_key", "chat_model", "auto_attach_email", "indexer_url", "indexer_token", "indexer_timeout",
+  if (["base_url", "api_key", "chat_model", "provider_consent", "auto_attach_email", "indexer_url", "indexer_token", "indexer_timeout",
     "indexer_scope", "writing_prompt", "writing_profile", "clear_chat", "history_turns"]
     .some(key => key in changes)) {
     if (request) {
       settingsDirty = true;
-      if (!applyingAction && ("base_url" in changes || "clear_chat" in changes)) request.abort();
+      if (!applyingAction && ("base_url" in changes || "provider_consent" in changes || "clear_chat" in changes)) request.abort();
     } else {
       loadSettings();
     }
