@@ -404,6 +404,21 @@
       $("#apply-action").click();
       await waitFor(() => window.__updated.length === 4, "attached email starred");
       check("the starred email is the attachment", first.flagged && !unrelated.flagged);
+
+      const oldId = first.id;
+      ask("Can you flag them for me and apply the Important tag?");
+      await waitFor(() => visible($("#confirm-mailbox")), "proposal before one email moves");
+      window.__moveFromThunderbird(oldId, "f-archive");
+      $("#apply-action").click();
+      await waitFor(() => document.body.textContent.includes("Could not update 1 email."), "stale label target rejected");
+      check("starring or tagging skips the stale ID", window.__updated.length === 4 && same(first.tags, ["$label2"]));
+
+      ask("Mark the unimportant ones as read");
+      await waitFor(() => visible($("#confirm-mailbox")), "mark read proposal with stale email");
+      $("#apply-action").click();
+      await waitFor(() => document.body.textContent.includes("Marked 2 emails as read."), "other emails marked");
+      check("mark read skips the stale ID", first.read === false && window.__updated.length === 6
+        && !window.__updated.slice(4).some(update => update.id === oldId));
     },
 
     async archivefound() {
@@ -722,7 +737,8 @@
 
     async narrationmove() {
       await waitFor(() => indexLabel() === "Index: ready", "index ready");
-      window.__selected = window.__data.messages[0];
+      const original = window.__data.messages[0];
+      window.__selected = original;
       window.__fire("mailSelection", { windowId: 1 });
       await waitFor(() => using() !== "", "attached");
       ask("move this to Archive please");
@@ -733,6 +749,26 @@
       $("#cancel-action").click();
       await waitFor(() => bubbles().some(text => text.startsWith("Mailbox action canceled.")), "canceled");
       check("both are on screen afterwards", bubbles().includes("I will move the selected email to Archive."), bubbles());
+      check("cancel makes no move call", window.__moved.length === 0);
+
+      ask("move this to Archive please");
+      await waitFor(() => visible($("#confirm-mailbox")), "proposal for the original selection");
+      window.__moveFromThunderbird(original.id, "f-sent");
+      $("#apply-action").click();
+      await waitFor(() => document.body.textContent.includes("A selected message changed after the proposal."), "stale move blocked");
+      check("a stale cached header never authorizes a move", window.__moved.length === 0 && original.folderId === "f-sent");
+
+      const next = window.__data.messages[1];
+      const id = next.id;
+      window.__selected = next;
+      window.__fire("mailSelection", { windowId: 1 });
+      await waitFor(() => selected().includes(next.subject), "new selection");
+      ask("move this to Archive please");
+      await waitFor(() => visible($("#confirm-mailbox")), "new move proposal");
+      $("#apply-action").click();
+      await waitFor(() => bubbles().some(text => text.startsWith("Mailbox action completed.")), "move succeeded with stale cache");
+      check("move reports success from the actual source folder", same(window.__moved, [{ ids: [id], folderId: "f-archive" }])
+        && next.folderId === "f-archive");
     },
 
     async memory() {

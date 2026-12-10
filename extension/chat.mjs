@@ -16,7 +16,7 @@ import {
 } from "./mail-labels.mjs";
 import { createMailList } from "./mail-list.mjs";
 import { addNote, hasNote, memoryGuidance, parseNote, rememberTool } from "./memory.mjs";
-import { collectToolDelta, getMailboxContext, isRemovalRequest, mailboxTools, messageIsInFolder,
+import { collectToolDelta, findMessageInFolder, getMailboxContext, isRemovalRequest, mailboxTools,
   planMailboxAction, refreshMailboxContext, selectedMessages } from "./mailbox.mjs";
 import { describeIndex, fetchIndexStatus, folderLine, requestRescan } from "./index-status.mjs";
 import { INBOX_EXCERPT_LENGTH, mailExcerpts, relatedMail, searchMail, similarMail } from "./mail-tools.mjs";
@@ -731,7 +731,7 @@ async function proposeMailboxAction(question, reply, signal) {
     debugLog("mailbox", "canceled", { action: calls[0].name });
     return target;
   }
-  const current = await planMailboxAction(calls[0], await refreshMailboxContext(context, calls[0]), junkOnly);
+  const current = await planMailboxAction(calls[0], await refreshMailboxContext(context, calls[0], signal), junkOnly);
   if (current.description !== proposal.description || current.identity !== proposal.identity) {
     throw new Error("The mailbox changed after confirmation. Ask again.");
   }
@@ -739,7 +739,7 @@ async function proposeMailboxAction(question, reply, signal) {
   applyingAction = true;
   updateComposer();
   status.textContent = "Applying mailbox action…";
-  await current.execute();
+  await current.execute(signal);
   debugLog("mailbox", "applied", { action: calls[0].name });
   target.textContent = `Mailbox action completed.\n\n${current.description}`;
   return target;
@@ -1657,14 +1657,6 @@ function finishMailboxChange(question, reply, text) {
   lastResult = "mailbox";
 }
 
-async function currentMailboxTarget(target) {
-  const current = await browser.messages.get(target.id);
-  if (current.external || current.folder?.id !== target.folderId || current.headerMessageId !== target.headerMessageId) {
-    throw new Error("An email moved or changed. Refresh the list or select it again.");
-  }
-  return current;
-}
-
 async function archiveListed(parameters, question, reply, signal) {
   if (Object.keys(parameters).some(key => key !== "numbers" && key !== "all")) {
     throw new Error("The chat model supplied invalid archive arguments.");
@@ -1701,7 +1693,7 @@ async function archiveListed(parameters, question, reply, signal) {
     throw new Error("A source folder only supports copying. Choose emails that Thunderbird can move to Archive.");
   }
   try {
-    const present = await politeMap(targets, 3, ({ row }) => messageIsInFolder(row, signal), signal);
+    const present = await politeMap(targets, 3, ({ row }) => findMessageInFolder(row, signal), signal);
     if (!present.every(Boolean)) throw new Error("An email has moved.");
   } catch {
     signal.throwIfAborted();
@@ -1714,7 +1706,7 @@ async function archiveListed(parameters, question, reply, signal) {
   await browser.messages.archive(targets.map(({ row }) => row.id));
   const stayed = [];
   await politeMap(targets, 3, async ({ number, row }) => {
-    if (await messageIsInFolder(row, signal)) {
+    if (await findMessageInFolder(row, signal)) {
       stayed.push(number);
     } else {
       row.archived = true;
@@ -1787,7 +1779,8 @@ async function updateMailLabels(parameters, turn, reply, signal) {
   status.textContent = "Updating stars and tags…";
   await politeMap(targets, 3, async target => {
     try {
-      const current = await currentMailboxTarget(target);
+      const current = await findMessageInFolder(target, signal);
+      if (!current) throw new Error("The email is no longer in its original folder.");
       signal.throwIfAborted();
       const properties = labelUpdate(current, changes);
       if (Object.keys(properties).length) {
@@ -1842,15 +1835,19 @@ async function markListed(parameters, question, reply, signal) {
   const failed = [];
   await politeMap(plan.targets, 3, async ({ number, row }) => {
     try {
+      if (!await findMessageInFolder(row, signal)) throw new Error("The email is no longer in its original folder.");
+      signal.throwIfAborted();
       await browser.messages.update(row.id, { read });
       row.unread = !read;
       list.list.setRead(number, read);
       done++;
     } catch {
+      signal.throwIfAborted();
       failed.push(number);
     }
-    status.textContent = `Marking emails… ${done} of ${plan.targets.length}`;
-    setActivityProgress(done / plan.targets.length);
+    const checked = done + failed.length;
+    status.textContent = `Marking emails… ${checked} of ${plan.targets.length}`;
+    setActivityProgress(checked / plan.targets.length);
   }, signal);
   debugLog("mailbox", "applied", { action: read ? "mark_read" : "mark_unread", done, failed: failed.length });
   failed.sort((a, b) => a - b);

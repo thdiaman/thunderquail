@@ -10,6 +10,7 @@
   window.__opened = [];
   window.__updated = [];
   window.__archived = [];
+  window.__moved = [];
   window.__bodyReads = [];
   window.__selected = null;
   window.__log = [];
@@ -35,6 +36,14 @@
     folder: { ...folderOf(message.folderId), isVirtual: false, isUnified: false },
     recipients: ["me@example.com"], ccList: [], bccList: []
   });
+  const cachedHeaders = new Map();
+  window.__moveFromThunderbird = (id, folderId) => {
+    const message = data.messages.find(item => item.id === id);
+    if (!message) throw new Error(`Message not found: ${id}`);
+    cachedHeaders.set(id, header(message));
+    message.folderId = folderId;
+    message.id += 1000;
+  };
   const matches = (message, query) => {
     const ids = query.folderId === undefined ? null : [].concat(query.folderId);
     if (ids && !ids.includes(message.folderId)) return false;
@@ -113,8 +122,9 @@
       tags: { list: async () => [{ key: "$label1", tag: "Important" }, { key: "$label2", tag: "Work" }] },
       get: async id => {
         const message = data.messages.find(item => item.id === id);
-        if (!message) throw new Error(`Message not found: ${id}`);
-        return header(message);
+        const found = message ? header(message) : cachedHeaders.get(id);
+        if (!found) throw new Error(`Message not found: ${id}`);
+        return found;
       },
       query: async query => page(data.messages.filter(message => matches(message, query))),
       continueList: async id => { const list = lists.get(id); return page(list.found, list.offset); },
@@ -125,11 +135,14 @@
       },
       update: async (id, properties) => {
         const message = data.messages.find(item => item.id === id);
-        if (!message) throw new Error(`Message not found: ${id}`);
-        Object.assign(message, properties);
+        if (!message && !cachedHeaders.has(id)) throw new Error(`Message not found: ${id}`);
+        if (message) Object.assign(message, properties);
         window.__updated.push({ id, ...properties });
       },
-      move: async () => {},
+      move: async (ids, folderId) => {
+        window.__moved.push({ ids, folderId });
+        for (const id of ids) window.__moveFromThunderbird(id, folderId);
+      },
       archive: async ids => {
         window.__archived.push(ids);
         for (const id of ids) {

@@ -1,3 +1,5 @@
+import { politeMap } from "./polite.mjs";
+
 const definitions = {
   create_folder: ["Create a folder under an explicitly requested parent.", ["parent", "name"]],
   rename_folder: ["Rename the specified folder.", ["folder", "name"]],
@@ -178,27 +180,20 @@ export async function planMailboxAction(call, context, junkOnly) {
   return {
     description,
     identity: JSON.stringify(groups.map(({ target, messages }) => [target.id, messages.map(message => message.id)])),
-    execute: async () => {
+    execute: async signal => {
       let completed = 0;
       for (const { target, messages } of groups) {
         try {
           await browser.messages.move(messages.map(message => message.id), target.id);
-          const remaining = await Promise.all(messages.map(async message => {
-            try {
-              return (await browser.messages.get(message.id)).folder?.id === message.folder.id;
-            } catch (error) {
-              if (/^Message not found:/.test(error.message)) {
-                return false;
-              }
-              throw error;
-            }
-          }));
-          if (remaining.some(Boolean)) {
+          const remaining = await politeMap(messages, 3, (message) =>
+            findMessageInFolder({ ...message, folderId: message.folder.id }, signal), signal);
+          const stayed = remaining.filter(Boolean).length;
+          completed += messages.length - stayed;
+          if (stayed) {
             throw new Error("At least one message is still in its source folder.");
           }
-          completed += messages.length;
         } catch (error) {
-          throw new Error(`Confirmed moved before the error: ${completed}. Check the source and destination folders. ${error.message}`);
+          throw new Error(`Confirmed moved ${completed} ${completed === 1 ? "email" : "emails"}. Check the source and destination folders. ${error.message}`);
         }
       }
     }
@@ -206,22 +201,24 @@ export async function planMailboxAction(call, context, junkOnly) {
 }
 
 // Thunderbird can retain a cached header for the old ID after a move. Query the actual folder.
-export async function messageIsInFolder({ id, folderId, headerMessageId }, signal) {
+export async function findMessageInFolder({ id, folderId, headerMessageId }, signal) {
+  signal?.throwIfAborted();
+  if (!folderId) return undefined;
   let page = await browser.messages.query({ folderId, ...(headerMessageId && { headerMessageId }) });
   try {
-    while (page) {
-      signal.throwIfAborted();
-      if (page.messages.some(message => message.id === id)) return true;
-      if (!page.id) return false;
+    for (;;) {
+      signal?.throwIfAborted();
+      const message = page.messages.find(message => message.id === id && !message.external &&
+        (!headerMessageId || message.headerMessageId === headerMessageId));
+      if (message || !page.id) return message;
       page = await browser.messages.continueList(page.id);
     }
-    return false;
   } finally {
     if (page?.id) await browser.messages.abortList(page.id).catch(() => {});
   }
 }
 
-export async function refreshMailboxContext(context, call) {
+export async function refreshMailboxContext(context, call, signal) {
   const fresh = await getMailboxContext(null);
   const currentFolders = new Map([...fresh.byRef.values()].map(folder => [folder.id, folder]));
   const originalIds = new Set([...context.byRef.values()].map(folder => folder.id));
@@ -230,14 +227,13 @@ export async function refreshMailboxContext(context, call) {
     return current ? [[ref, current]] : [];
   }));
   const originals = call.name.startsWith("move_selected_") ? context.selected : [];
-  const selected = await Promise.all(originals.map(async original => {
-    const message = await browser.messages.get(original.id);
-    if (message.folder?.id !== original.folder?.id || message.subject !== original.subject ||
-        message.headerMessageId !== original.headerMessageId) {
+  const selected = await politeMap(originals, 3, async original => {
+    const message = await findMessageInFolder({ ...original, folderId: original.folder?.id }, signal);
+    if (!message || message.subject !== original.subject) {
       throw new Error("A selected message changed after the proposal. Ask again.");
     }
     return message;
-  }));
+  }, signal);
   // Keep alias resolution stable while allowing newly configured Junk folders to be detected.
   for (const [ref, folder] of fresh.byRef) {
     if (!originalIds.has(folder.id)) {
