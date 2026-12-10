@@ -6,6 +6,7 @@ Usage: python tests/thunderbird/run.py     (THUNDERBIRD=<path to thunderbird.exe
    rotation at 5 MB, the entry size limit, and clearing.
 2. Temporarily installs the whole extension and checks that it loads: manifest, background script, permissions
    and the Experiment API schema.
+3. Resizes the overlay in a window with multiple tabs and checks that its grab handle stays below the toolbar.
 
 It never touches your own Thunderbird profile. Do not run it while you need the port 2828 for something else.
 """
@@ -55,6 +56,38 @@ const policy = WebExtensionPolicy.getByID("thunderquail@thunderquail.local");
 if (!policy) return { loaded: false };
 return { loaded: true, version: policy.extension.version, permissions: [...policy.permissions],
   backgroundState: policy.extension.backgroundState, hasBackground: !!policy.extension.manifest.background };
+"""
+
+RESIZE_TEST = r"""
+const win = Services.wm.getMostRecentWindow("mail:3pane");
+const { document: doc, windowUtils } = win;
+const host = doc.getElementById("thunderquail-overlay");
+const panel = doc.getElementById("thunderquail-panel");
+const toolbox = doc.getElementById("navigation-toolbox");
+const grip = panel.querySelector("[title='Drag to resize']");
+const top = () => panel.getBoundingClientRect().top;
+const above = () => toolbox.getBoundingClientRect().bottom;
+const drag = delta => {
+  const bounds = grip.getBoundingClientRect();
+  const x = bounds.left + bounds.width / 2;
+  const y = bounds.top + 6;
+  windowUtils.sendMouseEvent("mousemove", x, y, 0, 0, 0);
+  windowUtils.sendMouseEvent("mousedown", x, y, 0, 1, 0);
+  windowUtils.sendMouseEvent("mousemove", x, y + delta, 0, 0, 0);
+  windowUtils.sendMouseEvent("mouseup", x, y + delta, 0, 1, 0);
+  return top();
+};
+const resizeStyle = win.getComputedStyle(grip).getPropertyValue("-moz-window-dragging");
+const restored = top();
+const smaller = drag(90);
+const extended = drag(-1000);
+const secondDrag = drag(70);
+const maximize = panel.querySelector("[aria-label='Maximize ThunderQuail']");
+maximize.click();
+const maximized = top();
+maximize.click();
+return { toolbarBottom: above(), restored, smaller, extended, secondDrag, maximized, afterRestore: top(),
+  resizeStyle, hostStyle: win.getComputedStyle(host).getPropertyValue("-moz-window-dragging") };
 """
 
 
@@ -140,6 +173,10 @@ try:
     check("clear removes both files", result["afterClear"] == [False, False], result["afterClear"])
 
     print("[whole extension]")
+    client.run("""
+Services.prefs.setStringPref("extensions.thunderquail.overlaySize", JSON.stringify({width: 400, height: 2000}));
+return true;
+""")
     installed = client.command("Addon:Install", {"path": str(EXTENSION), "temporary": True})
     check("installs as a temporary add-on", installed.get("value") == "thunderquail@thunderquail.local", installed)
     time.sleep(6)
@@ -151,6 +188,24 @@ try:
         check("background script is running", info["hasBackground"] and info["backgroundState"] == "running", info)
         check("alarms permission granted", "alarms" in info["permissions"], info["permissions"])
         check("messagesUpdate permission granted (marking mail as read)", "messagesUpdate" in info["permissions"], info["permissions"])
+
+        print("[overlay resize]")
+        client.run("""
+const doc = Services.wm.getMostRecentWindow("mail:3pane").document;
+doc.getElementById("thunderquail-overlay").querySelector("button").click();
+doc.getElementById("tabmail").openTab("contentTab", {url: "about:blank", background: true});
+return true;
+""")
+        time.sleep(0.5)
+        resize = client.run(RESIZE_TEST)
+        boundary = resize["toolbarBottom"]
+        check("the large saved size, dragged size and maximized size stay below the toolbar",
+              all(resize[key] >= boundary + 7 for key in ("restored", "extended", "maximized")), resize)
+        check("the handle resizes the panel again after reaching its top limit",
+              resize["smaller"] > resize["restored"] + 60 and resize["secondDrag"] > resize["extended"] + 50, resize)
+        check("restoring from maximized keeps the previous size", abs(resize["afterRestore"] - resize["secondDrag"]) <= 1, resize)
+        check("the overlay and handle are excluded from window dragging",
+              resize["resizeStyle"] == resize["hostStyle"] == "no-drag", resize)
 finally:
     stop(process)
 

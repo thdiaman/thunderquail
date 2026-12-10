@@ -475,6 +475,48 @@
         same([...latestRows()].map(link => link.closest(".mail-row").querySelector(".mail-meta").textContent), ["Archived", "Archived"]));
     },
 
+    async listedreply() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      const data = window.__data.messages;
+      const first = data.find(message => message.subject === "Invoice for the garden project");
+      const latest = data.find(message => message.subject === "Invoice reminder: second notice");
+      const unrelated = data.find(message => message.subject === "Lunch on Saturday?");
+      window.__selected = unrelated;
+      window.__threadIds = [first.id, latest.id];
+      button("What's new?").click();
+      await waitFor(() => $(".mail-list"), "numbered list");
+
+      const request = `Check “${first.subject}” and draft me a response for the last email there`;
+      const before = window.__llmCalls.length;
+      ask(request);
+      await waitFor(() => visible($("#confirm-sharing")), "reply context review");
+      const preview = $("#sharing-preview").textContent;
+      check("review shows the named thread and latest email", preview.includes(first.subject) && preview.includes(latest.subject)
+        && !preview.includes(unrelated.subject));
+      check("no search or AI calls before approval", window.__llmCalls.length === before);
+      $("#skip-sharing").click();
+      await waitFor(() => document.body.textContent.includes("Draft canceled."), "declined reply sharing");
+      check("declining ends the request without searching", window.__llmCalls.length === before);
+
+      ask(request);
+      await waitFor(() => visible($("#confirm-sharing")), "second review");
+      $("#allow-sharing").click();
+      await waitFor(() => button("Open Reply in Thunderbird"), "reviewable draft");
+      const calls = window.__llmCalls.slice(before);
+      check("one draft call used the latest message as the reply target", calls.length === 1
+        && calls[0].selectedContext.includes(latest.subject) && !calls[0].tools.includes("search_mail"));
+      check("both reply options are available on the same draft", button("Open Reply in Thunderbird")
+        && button("Open Reply All in Thunderbird"));
+      check("no draft opened before clicking", window.__replies.length === 0);
+      button("Open Reply in Thunderbird").click();
+      await waitFor(() => document.body.textContent.includes("Reply opened."), "native reply opened");
+      button("Open Reply All in Thunderbird").click();
+      await waitFor(() => document.body.textContent.includes("Reply All opened."), "native reply all opened");
+      check("both options use the same latest email and Thunderbird reply modes", same(window.__replies, [
+        { id: latest.id, replyType: "replyToSender" }, { id: latest.id, replyType: "replyToAll" }
+      ]), window.__replies);
+    },
+
     async listunseen() {
       await waitFor(() => indexLabel() === "Index: ready", "index ready");
       ask("Which of these emails seem not important?");

@@ -8,7 +8,7 @@ import { debugLog, errorInfo, initDebugLog, setLogSecrets, startTimer } from "./
 import { linkCitations } from "./citations.mjs";
 import { CONTEXT_BUDGET, historyTurnsFrom, sendFitted, windowHistory } from "./context.mjs";
 import {
-  archiveListedTool, compressNumbers, describeMarkAction, listedPage, listedRowText, listedText, markListedTool,
+  archiveListedTool, compressNumbers, describeMarkAction, listedPage, listedReplyTargets, listedRowText, listedText, markListedTool,
   parseListedTargets, parseMarkArguments, readListedTool, senderName
 } from "./listed-mail.mjs";
 import {
@@ -556,14 +556,17 @@ ${emailWritingPrompt(settings)}` },
   return draft;
 }
 
-async function openDraft(body, message) {
+async function openDraft(body, message, replyType = "replyToSender") {
   if (message) {
-    const original = await browser.messages.get(message.id).catch(() => null);
+    const lookup = message.folder?.id
+      ? findMessageInFolder({ ...message, folderId: message.folder.id })
+      : browser.messages.get(message.id);
+    const original = await lookup.catch(() => null);
     if (!original || original.headerMessageId !== message.headerMessageId) {
       throw new Error("The original email is no longer available in its folder.");
     }
   }
-  const tab = message ? await browser.compose.beginReply(message.id, "replyToSender") : await browser.compose.beginNew();
+  const tab = message ? await browser.compose.beginReply(message.id, replyType) : await browser.compose.beginNew();
   try {
     await browser.scripting.executeScript({ target: { tabId: tab.id }, files: ["compose-editor.js"] });
     const { id } = await browser.tabs.sendMessage(tab.id, { type: "thunderquail-compose-capture" });
@@ -652,6 +655,7 @@ function showMessageActions(reply, { body, draft, message, email, sources = [], 
   if (draft) {
     if (message) {
       actions.append(chip("Open Reply in Thunderbird", run(() => openDraft(draft, message), "Reply opened.")));
+      actions.append(chip("Open Reply All in Thunderbird", run(() => openDraft(draft, message, "replyToAll"), "Reply All opened.")));
     }
     actions.append(chip("New Draft", run(() => openDraft(draft), "Draft opened.")));
   } else if (email) {
@@ -872,6 +876,50 @@ async function allowedAttachment(email) {
     showAttachment();
   }
   return attachmentContent(email);
+}
+
+async function reviewListedReply(targets, question, reply, signal) {
+  if (targets.length > 1) {
+    const numbers = targets.map(({ number }) => `[${number}]`).join(", ");
+    throw new Error(`More than one email matches. Ask for a reply to one of these list entries (${numbers}).`);
+  }
+  const { row } = targets[0];
+  if (row.archived) throw new Error("Refresh the list before replying to an archived email.");
+  let message = await findMessageInFolder(row, signal);
+  if (!message) throw new Error("The listed email moved or is unavailable. Refresh the list and try again.");
+  const latest = /\b(?:last|latest|most recent)\s+(?:email|message|reply)\b/i.test(question);
+  const scope = latest ? "thread" : "email";
+  if (latest) {
+    const { ids } = await getThread(message.id, false, signal);
+    const headers = await politeMap(ids, 3, id => browser.messages.get(id), signal);
+    for (const header of headers) {
+      if (header.folder?.id === message.folder?.id && new Date(header.date) > new Date(message.date)) message = header;
+    }
+    if (!await findMessageInFolder({ ...message, folderId: message.folder?.id }, signal)) {
+      throw new Error("The latest email moved or is unavailable. Refresh the list and try again.");
+    }
+  }
+  const identity = mailIdentity(message.headerMessageId);
+  if (!identity || await isEmailExcluded(identity)) throw new Error("The email is excluded from sharing or has no stable ID.");
+  status.textContent = latest ? "Reading the thread…" : "Reading the listed email…";
+  const [content, viewerName] = await Promise.all([
+    readAttachment(message, scope, identity, signal), mailAccountName(message)
+  ]);
+  const excluded = await loadExcludedEmails();
+  if (excluded.has(identity)) throw new Error("The email is excluded from sharing.");
+  const email = attachmentContent({ ...content, scope, message, identity, viewerName,
+    parts: content.parts.filter(part => !excluded.has(part.identity)) });
+  status.textContent = "";
+  const preview = (email.viewerName ? `Your name: ${email.viewerName}\n\n` : "") + email.text;
+  if (!await reviewSharing(preview, reply, signal, {
+    note: `Draft a reply to “${email.subject}”.${email.masked ? " Possible credentials masked." : ""}`
+  })) return null;
+  signal.throwIfAborted();
+  const currentExclusions = await loadExcludedEmails();
+  if (email.parts.some(part => currentExclusions.has(part.identity))) {
+    throw new Error("Sharing exclusions changed. Ask again to review the current context.");
+  }
+  return email;
 }
 
 async function readAttachment(message, scope, identity, signal) {
@@ -1941,13 +1989,20 @@ async function runQuestion(question, turn, mailContext) {
       reply.textContent = "No email excerpts were shared.";
       return;
     }
-    const attachedEmail = await allowedAttachment(turn.attachment);
+    const listedReply = listedReplyTargets(question, activeList?.rows ?? []);
+    const attachedEmail = listedReply.length
+      ? await reviewListedReply(listedReply, question, reply, request.signal)
+      : await allowedAttachment(turn.attachment);
     request.signal.throwIfAborted();
+    if (listedReply.length && !attachedEmail) {
+      showReplyResult(turn, "Draft canceled. No email context was shared.", true);
+      return;
+    }
     if (attachedEmail) note.title = note.textContent = `Included email: ${attachedEmail.subject}`;
     else if (turn.attachment) note.textContent = "The original attachment was removed from this request.";
     const replyMessage = attachedEmail?.message ?? turn.selectedMessage;
     const userMessage = buildChatMessage(question, attachedEmail);
-    if (/^draft a reply to (?:this|the attached) email[.!]?$/i.test(question)) {
+    if (listedReply.length || /^draft a reply to (?:this|the attached) email[.!]?$/i.test(question)) {
       if (!attachedEmail) throw new Error("Attach the email you want to reply to, then retry.");
       if (usingPastReplies && !approvedSources.length) {
         result.textContent = "Using your Writing Profile and the original email. No past replies were shared.";

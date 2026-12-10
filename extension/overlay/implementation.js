@@ -76,6 +76,7 @@ const MAIL_WINDOW = "chrome://messenger/content/messenger.xhtml";
 const HTML = "http://www.w3.org/1999/xhtml";
 const DEFAULT_SIZE = { width: 400, height: 610 };
 const SIZE_PREFERENCE = "extensions.thunderquail.overlaySize";
+const PANEL_BOTTOM = 30;
 
 function savedSize() {
   try {
@@ -109,7 +110,7 @@ this.quailOverlay = class extends ExtensionCommon.ExtensionAPI {
     const element = name => doc.createElementNS(HTML, name);
     const host = element("div");
     host.id = "thunderquail-overlay";
-    host.style.cssText = "position:fixed;right:16px;bottom:30px;z-index:2147483647;color-scheme:light dark;";
+    host.style.cssText = `position:fixed;right:16px;bottom:${PANEL_BOTTOM}px;z-index:2147483647;color-scheme:light dark;-moz-window-dragging:no-drag;`;
 
     const launcher = element("button");
     launcher.setAttribute("aria-label", "Open ThunderQuail");
@@ -153,7 +154,7 @@ this.quailOverlay = class extends ExtensionCommon.ExtensionAPI {
     bar.append(title, controls);
     const resize = element("div");
     resize.title = "Drag to resize";
-    resize.style.cssText = "position:absolute;z-index:2;left:0;top:0;width:22px;height:32px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 20%,#fff9 21%,#fff9 29%,transparent 30%,transparent 43%,#fff9 44%,#fff9 52%,transparent 53%) 5px 6px / 13px 13px no-repeat;";
+    resize.style.cssText = "position:absolute;z-index:2;left:0;top:0;width:22px;height:32px;cursor:nwse-resize;touch-action:none;-moz-window-dragging:no-drag;background:linear-gradient(135deg,transparent 20%,#fff9 21%,#fff9 29%,transparent 30%,transparent 43%,#fff9 44%,#fff9 52%,transparent 53%) 5px 6px / 13px 13px no-repeat;";
     panel.append(bar, resize);
     host.append(panel, launcher);
     doc.documentElement.append(host);
@@ -162,9 +163,20 @@ this.quailOverlay = class extends ExtensionCommon.ExtensionAPI {
     let maximized = false;
     let frame;
     let drag;
+    // The toolbox contains Thunderbird's draggable title bar and tab strip. Its height changes when tabs open or close.
+    const toolbox = doc.getElementById("navigation-toolbox");
+    let topInset;
+    const updateTopInset = () => {
+      topInset = Math.max(50, Math.ceil(toolbox?.getBoundingClientRect().bottom ?? 0) + 8);
+      host.style.setProperty("--thunderquail-top-inset", `${topInset}px`);
+    };
+    const toolboxObserver = new window.ResizeObserver(updateTopInset);
+    if (toolbox) toolboxObserver.observe(toolbox);
+    updateTopInset();
+    const availableHeight = `max(0px, calc(100vh - var(--thunderquail-top-inset) - ${PANEL_BOTTOM}px))`;
     const applySize = () => {
       panel.style.width = maximized ? "calc(100vw - 32px)" : `min(${size.width}px, calc(100vw - 32px))`;
-      panel.style.height = maximized ? "calc(100vh - 60px)" : `min(${size.height}px, calc(100vh - 80px))`;
+      panel.style.height = maximized ? availableHeight : `min(${size.height}px, ${availableHeight})`;
       const title = maximized ? "Restore previous size" : "Maximize ThunderQuail";
       maximize.textContent = maximized ? "❐" : "□";
       maximize.title = title;
@@ -201,7 +213,8 @@ this.quailOverlay = class extends ExtensionCommon.ExtensionAPI {
       }
       size = {
         width: Math.round(Math.max(280, Math.min(window.innerWidth - 32, drag.width + drag.x - event.clientX))),
-        height: Math.round(Math.max(300, Math.min(window.innerHeight - 80, drag.height + drag.y - event.clientY)))
+        height: Math.round(Math.max(300, Math.min(window.innerHeight - topInset - PANEL_BOTTOM,
+          drag.height + drag.y - event.clientY)))
       };
       applySize();
     };
@@ -268,12 +281,13 @@ this.quailOverlay = class extends ExtensionCommon.ExtensionAPI {
         toggle();
       }
     });
-    this.windows.set(window, { host, toggle, setVisible, finishDrag });
+    this.windows.set(window, { host, toggle, setVisible, finishDrag, toolboxObserver });
   }
 
   unmount(window) {
     const overlay = this.windows.get(window);
     overlay?.finishDrag();
+    overlay?.toolboxObserver.disconnect();
     overlay?.host.remove();
     this.windows.delete(window);
   }

@@ -8,6 +8,7 @@
   window.__data = data;
   window.__llmCalls = [];
   window.__opened = [];
+  window.__replies = [];
   window.__updated = [];
   window.__archived = [];
   window.__moved = [];
@@ -92,7 +93,11 @@
       open: async options => { window.__opened.push(options); }
     },
     quailOverlay: {
-      toggle: async () => {}, getThread: async id => ({ ids: [id], total: 1, headerIds: [] }),
+      toggle: async () => {},
+      getThread: async id => {
+        const ids = window.__threadIds?.includes(id) ? window.__threadIds : [id];
+        return { ids, total: ids.length, headerIds: [] };
+      },
       appendLog: async text => { window.__log.push(text); },
       readLog: async maxBytes => window.__log.join("").slice(-maxBytes),
       clearLog: async () => { window.__log.length = 0; window.__logCleared++; },
@@ -152,7 +157,11 @@
         }
       }
     },
-    compose: { getComposeDetails: async () => ({ identityId: "id1" }) }, scripting: { executeScript: async () => [] }, permissions: { request: async () => true }
+    compose: {
+      getComposeDetails: async () => ({ identityId: "id1" }),
+      beginReply: async (id, replyType) => { window.__replies.push({ id, replyType }); return { id: 2 }; }
+    },
+    scripting: { executeScript: async () => [] }, permissions: { request: async () => true }
   };
 
   const realFetch = window.fetch.bind(window);
@@ -203,6 +212,10 @@
     if (system.startsWith("Propose at most one mailbox action")) {
       preface = "I will move the selected email to Archive.";
       tool = call("move_selected_messages", { folder: "F2" });
+    } else if (system.startsWith("Draft a reply to the attached email")) {
+      record.selectedContext = Array.isArray(payload.email_context)
+        ? payload.email_context.find(part => part.selected)?.text : payload.email_context;
+      text = "Thanks for the reminder. I’ll check the invoice and follow up.";
     } else if (system.startsWith("Summarize each supplied email")) {
       record.refs = payload.excerpts.map(item => item.reference);
       text = payload.excerpts.map(item => `- [${item.reference}] ${item.subject}`).join("\n");

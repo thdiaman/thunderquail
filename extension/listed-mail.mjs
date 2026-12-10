@@ -119,6 +119,22 @@ export function compressNumbers(numbers) {
   return parts.join(", ");
 }
 
+export function listedReplyTargets(question, rows) {
+  const quotes = /"([^"\n]+)"|“([^”\n]+)”|«([^»\n]+)»/g;
+  const intent = question.replace(quotes, "");
+  if (!/\b(?:(?:draft|write|prepare)\b[^.!?\n]*\b(?:reply|response)|reply\s+to)\b/i.test(intent)) return [];
+  const reference = /\breply\s+to\s+(?:(?:email|message)\s+)?\[(\d+)\]/i.exec(intent);
+  if (reference) {
+    const number = Number(reference[1]);
+    return rows[number - 1] ? [{ row: rows[number - 1], number }] : [];
+  }
+  const normalize = subject => subject.replace(/^\s*(?:(?:re|fwd?)\s*:\s*)+/i, "").trim().toLowerCase();
+  const subjects = [...question.matchAll(quotes)]
+    .map(match => normalize(match[1] ?? match[2] ?? match[3]));
+  return subjects.length ? rows.flatMap((row, index) =>
+    row.subject && subjects.includes(normalize(row.subject)) ? [{ row, number: index + 1 }] : []) : [];
+}
+
 /**
  * Validates the assistant's request to change emails.
  * @returns {{numbers: number[], read: boolean}} the list numbers to change, ascending and without duplicates
