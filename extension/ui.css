@@ -430,8 +430,8 @@ body.settings {
 }
 
 .popup.compose {
+  /* Thunderbird measures the popup before assigning it a viewport width. */
   width: 372px;
-  max-width: 100vw;
   --compose-border: color-mix(in srgb, CanvasText 26%, Canvas);
   --compose-tint: color-mix(in srgb, #16696c 14%, Canvas);
   --compose-selection: color-mix(in srgb, #16696c 24%, Canvas);

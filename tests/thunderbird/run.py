@@ -7,6 +7,7 @@ Usage: python tests/thunderbird/run.py     (THUNDERBIRD=<path to thunderbird.exe
 2. Temporarily installs the whole extension and checks that it loads: manifest, background script, permissions
    and the Experiment API schema.
 3. Resizes the overlay in a window with multiple tabs and checks that its grab handle stays below the toolbar.
+4. Opens the compose toolbar popup and checks that Thunderbird gives its contents a usable size.
 
 It never touches your own Thunderbird profile. Do not run it while you need the port 2828 for something else.
 """
@@ -88,6 +89,15 @@ const maximized = top();
 maximize.click();
 return { toolbarBottom: above(), restored, smaller, extended, secondDrag, maximized, afterRestore: top(),
   resizeStyle, hostStyle: win.getComputedStyle(host).getPropertyValue("-moz-window-dragging") };
+"""
+
+COMPOSE_POPUP = r"""
+const win = Services.wm.getMostRecentWindow("msgcompose");
+const browser = [...win.document.querySelectorAll("browser")]
+  .find(item => item.currentURI?.spec?.endsWith("/compose.html"));
+if (!browser) return null;
+const { width, height } = browser.getBoundingClientRect();
+return { width, height, state: browser.closest("panel")?.state };
 """
 
 
@@ -206,6 +216,42 @@ return true;
         check("restoring from maximized keeps the previous size", abs(resize["afterRestore"] - resize["secondDrag"]) <= 1, resize)
         check("the overlay and handle are excluded from window dragging",
               resize["resizeStyle"] == resize["hostStyle"] == "no-drag", resize)
+
+        print("[compose popup]")
+        client.run("""
+const { classes: Cc, interfaces: Ci } = Components;
+const { MailServices } = ChromeUtils.importESModule("resource:///modules/MailServices.sys.mjs");
+const identity = MailServices.accounts.createIdentity();
+identity.email = "demo@example.com";
+const params = Cc["@mozilla.org/messengercompose/composeparams;1"].createInstance(Ci.nsIMsgComposeParams);
+params.type = Ci.nsIMsgCompType.New;
+params.format = Ci.nsIMsgCompFormat.PlainText;
+params.identity = identity;
+params.composeFields = Cc["@mozilla.org/messengercompose/composefields;1"].createInstance(Ci.nsIMsgCompFields);
+Services.ww.openWindow(null, "chrome://messenger/content/messengercompose/messengercompose.xhtml",
+  "_blank", "all,chrome,dialog=no,status,toolbar", params);
+return true;
+""")
+        for _ in range(20):
+            clicked = client.run("""
+const win = Services.wm.getMostRecentWindow("msgcompose");
+const button = win?.document.getElementById("thunderquail_thunderquail_local-composeAction-toolbarbutton");
+if (!button) return false;
+button.click();
+return true;
+""")
+            if clicked:
+                break
+            time.sleep(0.25)
+        check("compose toolbar has a ThunderQuail button", clicked)
+        if clicked:
+            for _ in range(20):
+                popup = client.run(COMPOSE_POPUP)
+                if popup and popup["state"] == "open" and popup["width"] >= 300 and popup["height"] >= 100:
+                    break
+                time.sleep(0.25)
+            check("compose toolbar opens a visible popup",
+                  popup and popup["state"] == "open" and popup["width"] >= 300 and popup["height"] >= 100, popup)
 finally:
     stop(process)
 
