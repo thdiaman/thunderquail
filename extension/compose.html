@@ -6,38 +6,39 @@
   <link rel="stylesheet" href="ui.css">
   <script type="module" src="compose.mjs"></script>
 </head>
-<body class="popup compose">
+<body class="compose">
   <header class="compose-header">
-    <img src="overlay/quail.svg" width="24" height="24" alt="">
     <h1>ThunderQuail compose</h1>
+    <span id="draft-subject" hidden></span>
   </header>
   <main>
     <p id="provider" class="compose-privacy-note" hidden></p>
-    <fieldset id="selection-tools" hidden>
-      <legend>Rewrite selection</legend>
-      <div class="rewrite-actions">
-        <button type="button" aria-pressed="false" data-rewrite="Improve clarity and flow while preserving the meaning.">Rewrite</button>
-        <button type="button" aria-pressed="false" data-rewrite="Shorten the text while keeping all essential information.">Shorten</button>
-        <button type="button" aria-pressed="false" data-rewrite="Use a formal tone.">Formal</button>
-        <button type="button" aria-pressed="false" data-rewrite="Use a friendly tone.">Friendly</button>
-        <button type="button" aria-pressed="false" data-rewrite="Use a concise tone.">Concise</button>
-      </div>
-      <form id="translate-form">
-        <label for="translation-language">Translate to</label>
-        <div class="translate-row">
-          <input id="translation-language" type="text" maxlength="80" placeholder="e.g., Greek, French…">
-          <button id="translate-selection" type="submit">Translate</button>
-        </div>
-      </form>
-    </fieldset>
     <form id="generate">
-      <label for="mode">Action</label>
-      <select id="mode">
-        <option value="draft">Draft from a prompt</option>
-        <option value="selection">Rewrite selected text</option>
-        <option value="body">Rewrite entire draft</option>
-      </select>
-      <label for="instruction">Instructions</label>
+      <label for="mode">Target</label>
+      <div class="compose-target">
+        <select id="mode" aria-describedby="target-note" disabled>
+          <option value="draft">New text</option>
+          <option value="selection">Selected text</option>
+          <option value="body">Whole draft</option>
+        </select>
+        <button id="refresh-draft" type="button" disabled>Refresh draft text</button>
+      </div>
+      <small id="target-note" aria-live="polite"></small>
+      <div class="compose-instruction-header">
+        <label for="instruction">Instructions</label>
+        <select id="quick-action" aria-label="Quick actions" disabled>
+          <option value="">Quick actions</option>
+          <option value="polish">Polish</option>
+          <option value="shorten">Shorten</option>
+          <option value="formal">Make formal</option>
+          <option value="friendly">Make friendly</option>
+          <option value="translate">Translate</option>
+        </select>
+      </div>
+      <div id="translation-options" hidden>
+        <label for="translation-language">Translate to</label>
+        <input id="translation-language" type="text" maxlength="80" placeholder="e.g., Greek, French…">
+      </div>
       <textarea id="instruction" rows="3" placeholder="Additional instructions (optional)"></textarea>
       <button id="generate-button" type="submit" disabled>Generate preview</button>
     </form>

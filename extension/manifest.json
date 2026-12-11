@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ThunderQuail",
-  "version": "0.20.6",
+  "version": "0.20.7",
   "description": "A local-first AI assistant for Thunderbird.",
   "browser_specific_settings": {
     "gecko": {
@@ -28,8 +28,7 @@
     }
   },
   "compose_action": {
-    "default_title": "ThunderQuail",
-    "default_popup": "compose.html"
+    "default_title": "ThunderQuail"
   },
   "options_ui": {
     "page": "settings.html",

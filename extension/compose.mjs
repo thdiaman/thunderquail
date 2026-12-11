@@ -1,8 +1,8 @@
 import { streamChat } from "./chat-client.mjs";
+import { captureCompose, COMPOSE_SIZE_KEY } from "./compose-window.mjs";
 import { debugLog, errorInfo, initDebugLog, setLogSecrets } from "./debug-log.mjs";
 import { composeSenderName } from "./draft-identity.mjs";
 import { loadChatProvider } from "./provider.mjs";
-import { isStoreBuild } from "./platform.mjs";
 import { redactCredentials } from "./privacy.mjs";
 import { emailWritingPrompt } from "./writing-prompt.mjs";
 
@@ -15,15 +15,26 @@ const preview = document.querySelector("#preview");
 const apply = document.querySelector("#apply");
 const status = document.querySelector("#status");
 const privacyNote = document.querySelector("#provider");
-const selectionTools = document.querySelector("#selection-tools");
-const rewriteButtons = selectionTools.querySelectorAll("[data-rewrite]");
+const draftSubject = document.querySelector("#draft-subject");
+const targetNote = document.querySelector("#target-note");
+const refreshDraft = document.querySelector("#refresh-draft");
+const quickAction = document.querySelector("#quick-action");
+const translationOptions = document.querySelector("#translation-options");
 const translationLanguage = document.querySelector("#translation-language");
 const controller = new AbortController();
 
+const presets = {
+  polish: "Improve clarity and flow while preserving the meaning.",
+  shorten: "Shorten the text while keeping all essential information.",
+  formal: "Use a formal tone.",
+  friendly: "Use a friendly tone."
+};
+const params = new URLSearchParams(location.search);
 let source;
 let snapshot;
 let provider;
 let previewMode;
+let busy = false;
 
 async function reviewRedactedRequest(request, types) {
   const panel = document.querySelector("#compose-privacy-review");
@@ -56,83 +67,153 @@ function clearPreview() {
   preview.value = "";
 }
 
-function selectRewrite(active) {
-  for (const button of rewriteButtons) button.setAttribute("aria-pressed", String(button === active));
+function updateControls() {
+  const unavailable = !snapshot || !provider || busy || controller.signal.aborted;
+  mode.disabled = instruction.disabled = unavailable;
+  quickAction.disabled = unavailable || mode.value === "draft";
+  translationLanguage.disabled = unavailable;
+  generate.disabled = unavailable || (quickAction.value === "translate" && !translationLanguage.value.trim());
+  apply.disabled = unavailable;
+  refreshDraft.disabled = !source || !provider || busy || controller.signal.aborted;
 }
 
 function showMode() {
-  const text = { draft: "", selection: "selected text, ", body: "draft text, " }[mode.value];
+  const selected = mode.value === "selection";
+  const whole = mode.value === "body";
+  const text = selected ? "selected text, " : whole ? "your draft text, " : "";
   privacyNote.textContent = `Your name, prompt, ${text}and writing profile go to ${provider.endpoint.host} for preview generation.`;
   privacyNote.hidden = false;
+  targetNote.textContent = selected ? `Selected text · ${snapshot.selected.length.toLocaleString()} characters`
+    : whole ? "Quoted messages and signatures stay in the draft."
+    : snapshot.selectionBlocked ? "Select text outside quoted messages and signatures to rewrite it."
+    : snapshot.bodyBlocked ? "Select a section to rewrite when draft text appears on both sides of a quotation."
+    : snapshot.insertionAtCursor ? "New text will go at the saved cursor position." : "New text will go in the editable part of the draft.";
   instruction.placeholder = mode.value === "draft" ? "Describe the email to draft" : "Additional instructions (optional)";
+  updateControls();
 }
 
 mode.addEventListener("change", () => {
   if (previewMode) status.textContent = "";
   clearPreview();
-  selectRewrite();
-  if (provider) showMode();
-});
-instruction.addEventListener("input", () => selectRewrite());
-
-function rewriteSelection(instructions, active) {
-  if (generate.disabled || !snapshot?.selected.trim()) return;
-  mode.value = "selection";
-  instruction.value = instructions;
-  selectRewrite(active);
+  if (mode.value === "draft" && quickAction.value) {
+    quickAction.value = instruction.value = "";
+    translationOptions.hidden = true;
+  }
   showMode();
-  form.requestSubmit();
-}
-rewriteButtons.forEach(button => {
-  button.addEventListener("click", () => rewriteSelection(button.dataset.rewrite, button));
 });
-document.querySelector("#translate-form").addEventListener("submit", event => {
-  event.preventDefault();
+function translationInstructions() {
   const language = translationLanguage.value.trim();
-  if (language) rewriteSelection(`Translate the selected text into ${language}. Preserve its meaning and names.`);
-  else translationLanguage.focus();
+  instruction.value = language ? `Translate to ${language}. Preserve meaning, names and details.` : "";
+  updateControls();
+}
+quickAction.addEventListener("change", () => {
+  const action = quickAction.value;
+  translationOptions.hidden = action !== "translate";
+  if (action === "translate") {
+    translationInstructions();
+    translationLanguage.focus();
+  } else {
+    if (action) instruction.value = presets[action];
+    updateControls();
+  }
 });
-window.addEventListener("pagehide", () => controller.abort(), { once: true });
-if (isStoreBuild) {
-  browser.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && ("provider_consent" in changes || "base_url" in changes)) {
-      controller.abort();
-      generate.disabled = true;
-      status.textContent = "Provider settings changed. Reopen ThunderQuail to continue.";
+translationLanguage.addEventListener("input", translationInstructions);
+instruction.addEventListener("input", () => {
+  if (quickAction.value === "translate") return;
+  quickAction.value = "";
+});
+let resizeTimer;
+window.addEventListener("resize", () => {
+  if (!source) return;
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(async () => {
+    try {
+      const { state, width, height } = await browser.windows.getCurrent();
+      if (state === "normal" && width >= 320 && height >= 300) {
+        await browser.storage.local.set({ [COMPOSE_SIZE_KEY]: { width, height } });
+      }
+    } catch {
+      // The window can close before the size is saved.
     }
-  });
+  }, 200);
+});
+window.addEventListener("pagehide", () => {
+  clearTimeout(resizeTimer);
+  controller.abort();
+}, { once: true });
+browser.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && ("provider_consent" in changes || "base_url" in changes)) {
+    controller.abort();
+    updateControls();
+    status.textContent = "Provider settings changed. Reopen ThunderQuail to continue.";
+  }
+});
+
+function showSnapshot(current) {
+  snapshot = current;
+  mode.querySelector('[value="selection"]').disabled = !snapshot.selected.trim();
+  mode.querySelector('[value="body"]').disabled = !snapshot.text.trim();
+  mode.value = snapshot.selected.trim() ? "selection" : snapshot.text.trim() ? "body" : "draft";
+  quickAction.value = "";
+  translationOptions.hidden = true;
+  showMode();
+}
+
+function currentSnapshot(id) {
+  return browser.tabs.sendMessage(source, { type: "thunderquail-compose-snapshot", id });
+}
+
+async function showDraftSubject() {
+  const details = await browser.compose.getComposeDetails(source).catch(() => null);
+  if (!details) return;
+  const subject = details.subject?.trim() || "Untitled draft";
+  draftSubject.textContent = draftSubject.title = subject;
+  draftSubject.hidden = false;
+  document.title = `ThunderQuail compose – ${subject}`;
 }
 
 async function initialize() {
   try {
     await initDebugLog("compose");
-    provider = await loadChatProvider();
-    setLogSecrets([provider.settings.api_key, provider.settings.indexer_token]);
-    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+    const sourceId = Number(params.get("tab"));
+    const tab = Number.isSafeInteger(sourceId) && sourceId > 0 ? await browser.tabs.get(sourceId) : null;
     if (tab?.type !== "messageCompose") {
       throw new Error("Open ThunderQuail from the compose window.");
     }
     source = tab.id;
-    await browser.scripting.executeScript({
-      target: { tabId: source },
-      files: ["compose-editor.js"]
-    });
-    snapshot = await browser.tabs.sendMessage(source, { type: "thunderquail-compose-capture" });
-    // Offer only the actions that apply to this draft, instead of listing disabled ones.
-    for (const [value, available] of [["selection", snapshot.selected.trim()], ["body", snapshot.text.trim()]]) {
-      if (!available) mode.querySelector(`[value="${value}"]`).remove();
-    }
-    if (snapshot.selected.trim()) {
-      mode.value = "selection";
-      selectionTools.hidden = false;
-    }
-    showMode();
-    generate.disabled = false;
+    await showDraftSubject();
+    provider = await loadChatProvider();
+    setLogSecrets([provider.settings.api_key, provider.settings.indexer_token]);
+    const id = params.get("snapshot");
+    const current = id ? await currentSnapshot(id) : await captureCompose(source);
+    if (!current) throw new Error("The draft changed. Refresh the draft text to continue.");
+    showSnapshot(current);
     status.textContent = "";
   } catch (error) {
     status.textContent = error.message;
+    updateControls();
   }
 }
+
+refreshDraft.addEventListener("click", async () => {
+  if (refreshDraft.disabled) return;
+  const usedPreset = Boolean(quickAction.value);
+  busy = true;
+  snapshot = undefined;
+  clearPreview();
+  updateControls();
+  try {
+    const [current] = await Promise.all([captureCompose(source), showDraftSubject()]);
+    if (usedPreset) instruction.value = "";
+    showSnapshot(current);
+    status.textContent = "Draft text refreshed.";
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    busy = false;
+    updateControls();
+  }
+});
 
 form.addEventListener("submit", async event => {
   event.preventDefault();
@@ -150,10 +231,14 @@ form.addEventListener("submit", async event => {
     ? { action, instructions }
     : { action, instructions: instructions || "Improve clarity and grammar while preserving the meaning.", text };
   clearPreview();
-  generate.disabled = mode.disabled = instruction.disabled = true;
-  selectionTools.disabled = true;
+  busy = true;
+  updateControls();
   try {
     status.textContent = "";
+    if (!await currentSnapshot(snapshot.id)) {
+      snapshot = undefined;
+      throw new Error("The draft changed. Refresh the draft text and generate a new preview.");
+    }
     request.sender_name = await composeSenderName(source);
     controller.signal.throwIfAborted();
     debugLog("compose", "generate", { action, instructionChars: instructions.length, textChars: text?.length },
@@ -181,15 +266,14 @@ ${emailWritingPrompt(provider.settings)}` },
     debugLog("compose", "preview", { action, chars: result.trim().length }, { preview: result.trim() });
     preview.value = result.trim();
     previewSection.hidden = apply.hidden = false;
-    apply.textContent = { draft: "Append to draft", selection: "Replace selection", body: "Replace entire draft body" }[action];
+    apply.textContent = { draft: "Insert into draft", selection: "Replace selection", body: "Replace draft text" }[action];
     status.textContent = "Preview generated.";
   } catch (error) {
     debugLog("compose", "error", errorInfo(error));
     status.textContent = error.message;
   } finally {
-    generate.disabled = controller.signal.aborted;
-    mode.disabled = instruction.disabled = false;
-    selectionTools.disabled = false;
+    busy = false;
+    updateControls();
   }
 });
 
@@ -199,7 +283,8 @@ apply.addEventListener("click", async () => {
     status.textContent = "Enter some text in the preview first.";
     return;
   }
-  apply.disabled = generate.disabled = mode.disabled = true;
+  busy = true;
+  updateControls();
   try {
     const result = await browser.tabs.sendMessage(source, {
       type: "thunderquail-compose-apply",
@@ -214,8 +299,10 @@ apply.addEventListener("click", async () => {
     window.close();
   } catch (error) {
     status.textContent = error.message;
-    apply.disabled = generate.disabled = mode.disabled = false;
+    busy = false;
+    updateControls();
   }
 });
 
+updateControls();
 initialize();

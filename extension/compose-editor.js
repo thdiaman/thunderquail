@@ -5,56 +5,89 @@
   globalThis.thunderQuailComposeLoaded = true;
   let snapshot;
 
+  const protectedContent = ".moz-signature, .moz-cite-prefix, blockquote[type='cite'], blockquote[cite], .moz-forward-container, .moz-forwarded-message-header";
+
+  function protectedNodes(body) {
+    // Thunderbird uses a span after the attribution for plain-text quotations.
+    const nodes = [...body.querySelectorAll(`${protectedContent}, .moz-cite-prefix + span`)]
+      .filter(node => node.matches(protectedContent) ||
+        (node.style.whiteSpace === "pre-wrap" && node.style.display === "block"));
+    return nodes.filter(node => !nodes.some(parent => parent !== node && parent.contains(node)));
+  }
+
+  function draftSections(body, protectedItems) {
+    const sections = [];
+    let tail = document.createRange();
+    tail.selectNodeContents(body);
+    for (const node of protectedItems) {
+      const before = tail.cloneRange();
+      before.setEndBefore(node);
+      sections.push(before);
+      tail.setStartAfter(node);
+    }
+    return [...sections, tail];
+  }
+
+  function sectionText(range) {
+    const fragment = range.cloneContents();
+    for (const block of fragment.querySelectorAll("br, div, p, pre, li, tr, h1, h2, h3, h4, h5, h6")) {
+      block.after(document.createTextNode("\n"));
+    }
+    return fragment.textContent.trim();
+  }
+
+  // Store positions as nodes and offsets so a live Range cannot silently move the target.
+  const boundaries = range => range && {
+    start: range.startContainer, startOffset: range.startOffset, end: range.endContainer, endOffset: range.endOffset
+  };
+
   function capture() {
     const body = document.body;
+    const protectedItems = protectedNodes(body);
+    const sections = draftSections(body, protectedItems);
+    const authored = sections.map(range => ({ range, text: sectionText(range) })).filter(({ text }) => text);
     const selection = document.getSelection();
-    const range = selection?.rangeCount === 1 && !selection.isCollapsed
-      ? selection.getRangeAt(0) : null;
+    const range = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
     const withinBody = range && body.contains(range.commonAncestorContainer);
-    const selected = withinBody ? selection.toString() : "";
-    snapshot = {
-      id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"),
-      body,
-      html: body.innerHTML,
-      // Save the original positions. A live Range can move as the draft changes.
-      boundaries: withinBody ? {
-        start: range.startContainer,
-        startOffset: range.startOffset,
-        end: range.endContainer,
-        endOffset: range.endOffset
-      } : null
+    const selectionBlocked = withinBody && !range.collapsed && protectedItems.some(node => range.intersectsNode(node));
+    const selected = withinBody && !range.collapsed && !selectionBlocked ? selection.toString() : "";
+    const atCursor = withinBody && !protectedItems.some(node => node.contains(range.endContainer));
+    const insertion = atCursor ? range.cloneRange() : (authored[0]?.range ?? sections[0]).cloneRange();
+    insertion.collapse(!atCursor && !authored.length);
+    const onlyDraft = authored.length === 1 ? authored[0] : null;
+    const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+    const context = {
+      id, selected, text: onlyDraft?.text ?? "", bodyBlocked: authored.length > 1, selectionBlocked: Boolean(selectionBlocked),
+      insertionAtCursor: Boolean(atCursor)
     };
-    return { id: snapshot.id, selected, text: body.innerText };
+    snapshot = {
+      body, html: body.innerHTML, context, selection: selected ? boundaries(range) : null,
+      draft: boundaries(insertion), wholeDraft: boundaries(onlyDraft?.range)
+    };
+    return context;
+  }
+
+  function snapshotIsCurrent(id) {
+    return snapshot?.context.id === id && snapshot.body === document.body && snapshot.html === document.body.innerHTML;
   }
 
   function apply({ id, mode, text }) {
     const body = document.body;
-    if (!snapshot || id !== snapshot.id || body !== snapshot.body || body.innerHTML !== snapshot.html) {
-      return { error: "The draft changed. Reopen ThunderQuail to capture it again." };
+    if (!snapshotIsCurrent(id)) {
+      return { error: "The draft changed. Refresh the draft text and generate a new preview." };
     }
     const range = document.createRange();
-    if (mode === "selection") {
-      const boundaries = snapshot.boundaries;
-      if (!boundaries || !body.contains(boundaries.start) || !body.contains(boundaries.end)) {
-        return { error: "The original selection is unavailable. Select the text again." };
-      }
-      range.setStart(boundaries.start, boundaries.startOffset);
-      range.setEnd(boundaries.end, boundaries.endOffset);
-    } else {
+    if (mode === "reply") {
       range.selectNodeContents(body);
-      if (mode === "draft") {
-        range.collapse(false);
-        if (body.innerText.trim()) {
-          text = "\n\n" + text;
-        }
-      } else if (mode === "reply") {
-        range.collapse(true);
-        if (body.innerText.trim()) {
-          text += "\n\n";
-        }
-      } else if (mode !== "body") {
-        return { error: "Unknown compose action." };
+      range.collapse(true);
+      if (body.innerText.trim()) text += "\n\n";
+    } else {
+      const target = { selection: snapshot.selection, draft: snapshot.draft, body: snapshot.wholeDraft }[mode];
+      if (!target || !body.contains(target.start) || !body.contains(target.end)) {
+        return { error: "The editing target is unavailable. Refresh the draft text and try again." };
       }
+      range.setStart(target.start, target.startOffset);
+      range.setEnd(target.end, target.endOffset);
     }
 
     const selection = document.getSelection();
@@ -71,6 +104,8 @@
   browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === "thunderquail-compose-capture") {
       sendResponse(capture());
+    } else if (message.type === "thunderquail-compose-snapshot") {
+      sendResponse(snapshotIsCurrent(message.id) ? snapshot.context : null);
     } else if (message.type === "thunderquail-compose-apply") {
       sendResponse(apply(message));
     }

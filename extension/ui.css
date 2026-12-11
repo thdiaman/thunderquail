@@ -9,11 +9,6 @@ body {
   color: CanvasText;
 }
 
-.popup main {
-  min-width: 220px;
-  padding: 16px;
-}
-
 body.settings {
   --settings-bg: light-dark(#f3f6f6, #151d20);
   --settings-surface: light-dark(#fff, #202b2f);
@@ -429,12 +424,12 @@ body.settings {
   resize: vertical;
 }
 
-.popup.compose {
-  /* Thunderbird measures the popup before assigning it a viewport width. */
-  width: 372px;
+.compose {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
   --compose-border: color-mix(in srgb, CanvasText 26%, Canvas);
   --compose-tint: color-mix(in srgb, #16696c 14%, Canvas);
-  --compose-selection: color-mix(in srgb, #16696c 24%, Canvas);
 }
 
 .compose-header {
@@ -448,12 +443,24 @@ body.settings {
 
 .compose-header h1 {
   margin: 0;
+  flex: none;
   font-size: 1.1rem;
 }
 
-.popup.compose main {
+.compose-header #draft-subject {
   min-width: 0;
-  padding: 12px 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+}
+
+.compose main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: clamp(12px, 3vw, 26px);
 }
 
 .compose [hidden] {
@@ -470,7 +477,7 @@ body.settings {
   overflow-wrap: anywhere;
 }
 
-.compose :is(label, legend) {
+.compose label {
   display: block;
   margin: 0 0 4px;
   padding: 0;
@@ -478,27 +485,37 @@ body.settings {
   font-weight: 600;
 }
 
-.compose #selection-tools {
-  margin: 0 0 12px;
-  padding: 0 0 12px;
-  border: 0;
-  border-bottom: 1px solid var(--compose-border);
-  border-radius: 0;
-  gap: 10px;
-}
-
-.compose .rewrite-actions,
-.compose .translate-row {
+.compose-target,
+.compose-instruction-header {
   display: flex;
-}
-
-.compose .rewrite-actions {
+  align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 8px;
 }
 
-.compose .translate-row {
-  gap: 8px;
+.compose-target #mode {
+  flex: 1;
+  min-width: min(100%, 10rem);
+}
+
+.compose #target-note {
+  display: block;
+  margin: 6px 0 12px;
+  color: color-mix(in srgb, CanvasText 74%, Canvas);
+}
+
+.compose-instruction-header {
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.compose-instruction-header #quick-action {
+  width: auto;
+  max-width: 100%;
+}
+
+.compose #translation-options {
+  margin-bottom: 8px;
 }
 
 .compose :is(select, textarea, input[type="text"]) {
@@ -512,11 +529,6 @@ body.settings {
   color: CanvasText;
   font: inherit;
   font-size: 0.87rem;
-}
-
-.compose input[type="text"] {
-  flex: 1;
-  min-width: 0;
 }
 
 .compose :is(textarea, input)::placeholder {
@@ -543,28 +555,6 @@ body.settings {
   opacity: 0.65;
 }
 
-.compose .rewrite-actions button {
-  border-radius: 999px;
-}
-
-.compose .rewrite-actions button[aria-pressed="true"] {
-  border-color: color-mix(in srgb, #16696c 65%, CanvasText);
-  background: var(--compose-selection);
-}
-
-.compose #translate-selection {
-  flex: none;
-  background: var(--compose-tint);
-}
-
-.compose #translate-selection:enabled:hover {
-  background: var(--compose-selection);
-}
-
-.compose #generate label:not(:first-child) {
-  margin-top: 9px;
-}
-
 .compose #generate-button {
   box-sizing: border-box;
   width: 100%;
@@ -581,7 +571,15 @@ body.settings {
 }
 
 .compose #preview-section {
-  margin-top: 10px;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  margin-top: 16px;
+}
+
+.compose #preview {
+  flex: 1;
+  min-height: 8rem;
 }
 
 .compose-footer {

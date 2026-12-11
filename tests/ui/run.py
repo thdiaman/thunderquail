@@ -30,7 +30,8 @@ SCENARIOS = {
     "marknolist": "cport=49998", "markdown": "cport=49998", "rapid": "cport=49998", "activity": "cport=49998", "activityprogress": "cport=49998", "narration": "cport=49998", "memory": "cport=49998", "listpull": "cport=49998", "historywindow": "cport=49998&turns=1", "historydefault": "cport=49998",
     "historyshorten": "cport=49998", "settingshistory": "cport=49998&turns=3", "parallel": "cport=49998", "memorydecline": "cport=49998",
     "memoryfull": "cport=49998&memory=" + "y" * 1990, "settingsmemory": "cport=49998&memory=First%20note.%0ASecond%20note.", "narrationshot": "cport=49998", "narrationmove": "cport=49998", "activityshot": "cport=49998", "activityconfirm": "cport=49998", "exclude": "cport=49998", "usingselected": "cport=49998",
-    "composeEmpty": "page=compose&tabtype=messageCompose", "composeSelection": "page=compose&tabtype=messageCompose&sel=1",
+    "composeEmpty": "page=compose&tabtype=messageCompose&tab=1", "composeSelection": "page=compose&tabtype=messageCompose&tab=1&sel=1",
+    "composeBody": "page=compose&tabtype=messageCompose&tab=1&body=1",
 }
 wanted = sys.argv[1:] or list(SCENARIOS)
 screenshots = os.environ.get("SHOTS")

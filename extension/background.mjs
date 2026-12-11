@@ -3,6 +3,7 @@
 // The listener is always registered, because event pages must register listeners synchronously,
 // but it does nothing while the setting "Update the index when new mail arrives" is off.
 import { companionSearchUrl, isCompanionToken } from "./companion-search.mjs";
+import { startComposeAssistant } from "./compose-window.mjs";
 import { debugLog, errorInfo, initDebugLog } from "./debug-log.mjs";
 import { requestRescan } from "./index-status.mjs";
 import { startPlatform } from "./platform.mjs";
@@ -10,6 +11,7 @@ import { startPlatform } from "./platform.mjs";
 const ALARM = "thunderquail-rescan";
 const QUIET_MINUTES = 1;
 startPlatform();
+startComposeAssistant();
 const logReady = initDebugLog("background");
 
 browser.messages.onNewMailReceived.addListener(async (folder, messages) => {

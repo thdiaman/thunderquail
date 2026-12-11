@@ -137,10 +137,10 @@
 
     async composeEmpty() {
       await waitFor(() => !$("#generate-button").disabled, "compose ready");
-      const options = [...$("#mode").options].map(option => option.value);
+      const options = [...$("#mode").options].filter(option => !option.disabled).map(option => option.value);
       check("only drafting is offered for an empty draft", same(options, ["draft"]), options);
-      check("no disabled options", ![...$("#mode").options].some(option => option.disabled));
-      check("selection tools are not shown", $("#selection-tools").hidden);
+      check("target and quick actions keep their places for new text",
+        $("#mode").value === "draft" && visible($("#quick-action")) && $("#quick-action").disabled);
     },
 
     async composeSelection() {
@@ -148,7 +148,35 @@
       const options = [...$("#mode").options].map(option => option.value);
       check("rewrite options offered with a selection", same(options, ["draft", "selection", "body"]), options);
       check("no disabled options", ![...$("#mode").options].some(option => option.disabled));
-      check("selection tools shown", !$("#selection-tools").hidden && $("#mode").value === "selection");
+      check("selection is the default target", $("#mode").value === "selection" && visible($("#quick-action")));
+      $("#quick-action").value = "shorten";
+      $("#quick-action").dispatchEvent(new Event("change"));
+      check("a preset fills the instruction without running the model", /Shorten/.test($("#instruction").value)
+        && window.__llmCalls.length === 0);
+      $("#generate").requestSubmit();
+      await waitFor(() => visible($("#apply")), "editable preview");
+      check("preview uses the captured selection", JSON.parse(window.__llmCalls.at(-1).last).text === "Some selected text");
+      $("#preview").value = "Edited preview";
+      $("#apply").click();
+      await waitFor(() => window.__composeEdits.length, "applied");
+      check("apply uses the edited preview and the original selection",
+        window.__composeEdits[0].mode === "selection" && window.__composeEdits[0].tab === 1
+        && window.__composeEdits[0].text === "Edited preview");
+    },
+
+    async composeBody() {
+      await waitFor(() => !$("#generate-button").disabled, "compose ready");
+      check("whole draft is the default without a selection", $("#mode").value === "body" && !$("#quick-action").disabled);
+      $("#quick-action").value = "translate";
+      $("#quick-action").dispatchEvent(new Event("change"));
+      check("translation asks for a language", visible($("#translation-language")) && $("#generate-button").disabled);
+      $("#translation-language").value = "Greek";
+      $("#translation-language").dispatchEvent(new Event("input"));
+      $("#generate").requestSubmit();
+      await waitFor(() => visible($("#apply")), "editable preview");
+      const request = JSON.parse(window.__llmCalls.at(-1).last);
+      check("the same quick actions work on the whole draft", request.text === "Body text"
+        && /Translate to Greek/.test(request.instructions) && $("#apply").textContent === "Replace draft text");
     },
 
     async measure() {

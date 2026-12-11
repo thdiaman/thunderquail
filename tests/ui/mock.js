@@ -8,6 +8,7 @@
   window.__data = data;
   window.__llmCalls = [];
   window.__opened = [];
+  window.__composeEdits = [];
   window.__replies = [];
   window.__updated = [];
   window.__archived = [];
@@ -80,9 +81,13 @@
   window.browser = {
     tabs: {
       query: async () => [{ id: 1, type: params.get("tabtype") ?? "mail", windowId: 1, active: true }],
-      get: async () => ({ id: 1, type: "mail", windowId: 1 }),
+      get: async id => ({ id, type: params.get("tabtype") ?? "mail", windowId: 1 }),
       onActivated: event("tabsActivated"),
-      sendMessage: async () => ({ id: "s1", selected: params.get("sel") ? "Some selected text" : "", text: params.get("body") || params.get("sel") ? "Body text" : "", applied: true })
+      sendMessage: async (id, message) => {
+        if (message.type === "thunderquail-compose-apply") window.__composeEdits.push({ tab: id, ...message });
+        return { id: "s1", selected: params.get("sel") ? "Some selected text" : "",
+          text: params.get("body") || params.get("sel") ? "Body text" : "", insertionAtCursor: true, applied: true };
+      }
     },
     mailTabs: {
       getSelectedMessages: async () => ({ id: null, messages: window.__selected ? [header(window.__selected)] : [] }),

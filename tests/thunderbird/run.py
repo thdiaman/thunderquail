@@ -7,7 +7,7 @@ Usage: python tests/thunderbird/run.py     (THUNDERBIRD=<path to thunderbird.exe
 2. Temporarily installs the whole extension and checks that it loads: manifest, background script, permissions
    and the Experiment API schema.
 3. Resizes the overlay in a window with multiple tabs and checks that its grab handle stays below the toolbar.
-4. Opens the compose toolbar popup and checks that Thunderbird gives its contents a usable size.
+4. Opens the compose assistant from the toolbar and checks that it has a resizable window.
 
 It never touches your own Thunderbird profile. Do not run it while you need the port 2828 for something else.
 """
@@ -91,13 +91,12 @@ return { toolbarBottom: above(), restored, smaller, extended, secondDrag, maximi
   resizeStyle, hostStyle: win.getComputedStyle(host).getPropertyValue("-moz-window-dragging") };
 """
 
-COMPOSE_POPUP = r"""
-const win = Services.wm.getMostRecentWindow("msgcompose");
-const browser = [...win.document.querySelectorAll("browser")]
-  .find(item => item.currentURI?.spec?.endsWith("/compose.html"));
+COMPOSE_ASSISTANT = r"""
+const browser = [...Services.wm.getEnumerator(null)].flatMap(win => [...win.document.querySelectorAll("browser")])
+  .find(item => /\/compose\.html\?tab=\d+/.test(item.currentURI?.spec));
 if (!browser) return null;
 const { width, height } = browser.getBoundingClientRect();
-return { width, height, state: browser.closest("panel")?.state };
+return { width, height, standalone: browser.ownerDocument.documentURI.endsWith("/extensionPopup.xhtml") };
 """
 
 
@@ -217,7 +216,7 @@ return true;
         check("the overlay and handle are excluded from window dragging",
               resize["resizeStyle"] == resize["hostStyle"] == "no-drag", resize)
 
-        print("[compose popup]")
+        print("[compose assistant]")
         client.run("""
 const { classes: Cc, interfaces: Ci } = Components;
 const { MailServices } = ChromeUtils.importESModule("resource:///modules/MailServices.sys.mjs");
@@ -246,12 +245,21 @@ return true;
         check("compose toolbar has a ThunderQuail button", clicked)
         if clicked:
             for _ in range(20):
-                popup = client.run(COMPOSE_POPUP)
-                if popup and popup["state"] == "open" and popup["width"] >= 300 and popup["height"] >= 100:
+                assistant = client.run(COMPOSE_ASSISTANT)
+                if assistant and assistant["standalone"] and assistant["width"] >= 300 and assistant["height"] >= 100:
                     break
                 time.sleep(0.25)
-            check("compose toolbar opens a visible popup",
-                  popup and popup["state"] == "open" and popup["width"] >= 300 and popup["height"] >= 100, popup)
+            check("compose toolbar opens a visible standalone window",
+                  assistant and assistant["standalone"] and assistant["width"] >= 300 and assistant["height"] >= 100, assistant)
+            if assistant and assistant["standalone"]:
+                client.run('Services.wm.getMostRecentWindow("mail:extensionPopup").resizeBy(100, 50); return true;')
+                for _ in range(20):
+                    resized = client.run(COMPOSE_ASSISTANT)
+                    if resized and resized["width"] > assistant["width"] + 50:
+                        break
+                    time.sleep(0.25)
+                check("the assistant window and its content resize together",
+                      resized and resized["width"] > assistant["width"] + 50, resized)
 finally:
     stop(process)
 
