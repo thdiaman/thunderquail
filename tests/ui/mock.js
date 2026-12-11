@@ -10,6 +10,8 @@
   window.__opened = [];
   window.__composeEdits = [];
   window.__replies = [];
+  window.__forwards = [];
+  window.__composeRecipients = [];
   window.__updated = [];
   window.__archived = [];
   window.__moved = [];
@@ -163,8 +165,10 @@
       }
     },
     compose: {
-      getComposeDetails: async () => ({ identityId: "id1" }),
-      beginReply: async (id, replyType) => { window.__replies.push({ id, replyType }); return { id: 2 }; }
+      getComposeDetails: async () => ({ identityId: "id1", ...window.__nativeRecipients }),
+      beginReply: async (id, replyType) => { window.__replies.push({ id, replyType }); return { id: 2 }; },
+      beginForward: async (id, forwardType) => { window.__forwards.push({ id, forwardType }); return { id: 2 }; },
+      setComposeDetails: async (tab, details) => { window.__composeRecipients.push({ tab, details }); }
     },
     scripting: { executeScript: async () => [] }, permissions: { request: async () => true }
   };
@@ -273,6 +277,11 @@
         text = "word ".repeat(600);
       } else if (/^remember that /i.test(question) && names.includes("remember")) {
         tool = call("remember", { note: question.replace(/^remember that /i, "") });
+      } else if (question.startsWith("Forward saying")) {
+        tool = call("draft_email", { body: "Please see the original below.", to: ["lead@example.com"],
+          cc: ["team@example.com"], bcc: ["archive@example.com", "guessed@example.com"] });
+      } else if (question.startsWith("Reply to this and Bcc")) {
+        tool = call("open_reply_draft", { body: "Thanks for the update.", bcc: ["team@example.com"] });
       } else if (/flag them for me/i.test(question) && names.includes("update_mail_labels")) {
         preface = "I can create a folder instead.";
         tool = call("propose_mailbox_action", {});

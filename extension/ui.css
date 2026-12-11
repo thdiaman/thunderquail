@@ -1413,6 +1413,36 @@ body.settings {
   margin-block-start: 8px;
 }
 
+.draft-forward-source {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+
+.draft-recipients summary {
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+
+.draft-recipients label {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  margin-block-start: 5px;
+  font-size: 0.8rem;
+}
+
+.draft-recipients input {
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  border: 1px solid GrayText;
+  border-radius: 5px;
+  background: Canvas;
+  color: CanvasText;
+  font: inherit;
+}
+
 .context-details {
   margin: 4px 0 0;
   overflow-wrap: anywhere;

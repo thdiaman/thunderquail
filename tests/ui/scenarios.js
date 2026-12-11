@@ -543,6 +543,57 @@
       check("both options use the same latest email and Thunderbird reply modes", same(window.__replies, [
         { id: latest.id, replyType: "replyToSender" }, { id: latest.id, replyType: "replyToAll" }
       ]), window.__replies);
+      check("both options open directly and leave native recipients in place", $(".draft-recipients")?.open === false
+        && window.__composeRecipients.length === 0, window.__composeRecipients);
+    },
+
+    async forwarddraft() {
+      await waitFor(() => indexLabel() === "Index: ready", "index ready");
+      const original = window.__data.messages.find(message => message.subject === "Lunch on Saturday?");
+      window.__selected = original;
+      window.__fire("mailSelection", { id: 1, windowId: 1 }, { id: null, messages: [original] });
+      await waitFor(() => selected() !== "nothing", "selected mail");
+      ask("Forward saying please see below, to lead@example.com, cc team@example.com and bcc archive@example.com");
+      const open = await waitFor(() => button("Open Forward in Thunderbird"), "forward review");
+      const footer = open.closest("footer");
+      const [to, cc, bcc] = footer.querySelectorAll("input");
+      check("forward tool offered and mistaken new-draft tool corrected", window.__llmCalls.at(-1).tools.includes("open_forward_draft")
+        && footer.textContent.includes(original.subject) && !button("New Draft"));
+      check("proposed recipients are editable and omit model guesses", to.value === "lead@example.com"
+        && cc.value === "team@example.com" && bcc.value === "archive@example.com");
+      check("preview opens no composer", window.__forwards.length === 0);
+      bcc.value = "LEAD@example.com";
+      open.click();
+      await waitFor(() => footer.textContent.includes("Enter each email address only once"), "duplicate addresses flagged");
+      check("duplicate across To and Bcc opens no composer", window.__forwards.length === 0);
+      bcc.value = "records@example.com";
+      open.click();
+      await waitFor(() => footer.textContent.includes("Forward draft opened."), "native forward opened");
+      check("forward targets original and adds only the note", window.__forwards[0].id === original.id &&
+        window.__composeEdits[0].text === "Please see the original below.");
+      check("native recipient fields match the review", same(window.__composeRecipients[0].details,
+        { to: ["lead@example.com"], cc: ["team@example.com"], bcc: ["records@example.com"] }));
+
+      window.__nativeRecipients = { to: ["Original Sender <sender@example.com>"], cc: ["team@example.com", "project@example.com"] };
+      ask("Reply to this and Bcc team@example.com");
+      const openReply = await waitFor(() => button("Open Reply All in Thunderbird"), "reply recipient review");
+      openReply.click();
+      await waitFor(() => openReply.closest("footer").textContent.includes("Reply All opened."), "reply all opened");
+      check("Bcc removes a duplicate visible address and keeps other native recipients", same(window.__composeRecipients[1].details,
+        { cc: ["project@example.com"], bcc: ["team@example.com"] }));
+
+      button("What's new?").click();
+      const entry = await waitFor(() => $(".mail-list li"), "numbered mail list");
+      const count = window.__llmCalls.length;
+      ask("Forward [1] as an attachment");
+      const plain = await waitFor(() => [...document.querySelectorAll("button")]
+        .filter(item => item.textContent === "Open Forward in Thunderbird").at(1), "numbered forward review");
+      check("plain numbered forward is local and identifies the listed message", window.__llmCalls.length === count
+        && entry.textContent.includes(plain.closest("footer").querySelector(".draft-forward-source").textContent.split(" · ")[1]));
+      plain.click();
+      await waitFor(() => window.__forwards.length === 2, "native forward as attachment");
+      check("native attachment mode and no generated note", window.__forwards[1].forwardType === "forwardAsAttachment" &&
+        window.__composeEdits.length === 2);
     },
 
     async listunseen() {
